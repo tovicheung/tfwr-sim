@@ -40,7 +40,7 @@ class Value {
     ValueType type;
     int valueInt;
     double valueDouble;
-    Node* valueFunc;
+    Node* valueFunc; // TODO: free this
     const char* valueError;
 
     Value() { type = Unknown; }
@@ -178,36 +178,9 @@ enum class Entities {
 
 enum class Grounds { Grassland, Soil };
 
-class Global {
-    public:
-    Entities farm[32][32];
-    Grounds ground[32][32];
-
-    unsigned long long ticks = 0;
-
-    Global() {
-        for (int i = 0; i < 32; i++) {
-            for (int j = 0; j < 32; j++) {
-                farm[i][j] = Entities::Empty;
-            }
-        }
-        for (int i = 0; i < 32; i++) {
-            for (int j = 0; j < 32; j++) {
-                ground[i][j] = Grounds::Grassland;
-            }
-        }
-    }
-
-    void charge(unsigned long long ticksToAdd) {
-        // TODO: parallel
-        ticks += ticksToAdd;
-    }
-};
-
 
 
 class Runtime {
-    Global* global;
     int posX = 0;
     int posY = 0;
 
@@ -216,21 +189,18 @@ class Runtime {
     unsigned long long ticks;
 
     public:
+    Global* global;
+
     Runtime() {
-        global = new Global;
         callStack = new CallStack;
         ticks = 0;
     }
 
     ~Runtime() {
-        delete global;
         delete callStack;
     }
 
-    void charge(unsigned long long ticksToAdd) {
-        ticks += ticksToAdd;
-        global->charge(ticksToAdd);
-    }
+    void charge(unsigned long long ticksToAdd);
 
     Value varLookup(const char* name) {
         return callStack->get(name);
@@ -247,9 +217,7 @@ class Runtime {
         callStack->symbolTable->dump();
     }
 
-    Entities func_get_entity_type() {
-        return global->farm[posY][posX];
-    }
+    Entities func_get_entity_type();
 
     void enterFrame() {
         callStack = callStack->spawn();
@@ -259,6 +227,95 @@ class Runtime {
         callStack = callStack->finish();
     }
 };
+
+
+struct RuntimeNode {
+    Runtime* runtime;
+    RuntimeNode* next;
+};
+
+class Global {
+    public:
+    Entities farm[32][32];
+    Grounds ground[32][32];
+
+    RuntimeNode* runtimes;
+
+    unsigned long long ticks = 0;
+
+    Global() {
+        for (int i = 0; i < 32; i++) {
+            for (int j = 0; j < 32; j++) {
+                farm[i][j] = Entities::Empty;
+            }
+        }
+        for (int i = 0; i < 32; i++) {
+            for (int j = 0; j < 32; j++) {
+                ground[i][j] = Grounds::Grassland;
+            }
+        }
+
+        Runtime* runtime = new Runtime;
+        runtime->global = this;
+        runtimes = new RuntimeNode { runtime, nullptr };
+    }
+
+    ~Global() {
+        while (runtimes != nullptr) {
+            RuntimeNode* temp = runtimes->next;
+            delete runtimes->runtime;
+            delete runtimes;
+            runtimes = temp;
+        }
+    }
+
+    Runtime* getRootRuntime() {
+        return runtimes->runtime;
+    }
+
+    Runtime* spawnRuntime() {
+        Runtime* newRuntime = new Runtime;
+        newRuntime->global = this;
+        RuntimeNode* temp = new RuntimeNode { newRuntime, nullptr };
+        RuntimeNode* ptr = runtimes;
+        while (ptr->next != nullptr) ptr = ptr->next;
+        ptr->next = temp;
+        std::cout << "[SYS] Spawned runtime " << newRuntime << std::endl;
+        return newRuntime;
+    }
+
+    void killRuntime(Runtime* runtime) {
+        RuntimeNode* ptr = runtimes;
+        // assume not root
+        while (ptr->next != nullptr) {
+            if (ptr->next->runtime == runtime) {
+                RuntimeNode* temp = ptr->next;
+                ptr->next = ptr->next->next;
+                std::cout << "[SYS] Killed runtime " << runtime << std::endl;
+                delete runtime;
+                delete temp;
+                return;
+            }
+            ptr = ptr->next;
+        }
+        std::cout << "[ERROR] Attempt to kill runtime that is not registered" << std::endl;
+    }
+
+    void charge(unsigned long long ticksToAdd) {
+        // TODO: parallel
+        ticks += ticksToAdd;
+    }
+};
+
+void Runtime::charge(unsigned long long ticksToAdd) {
+    ticks += ticksToAdd;
+    global->charge(ticksToAdd);
+}
+
+Entities Runtime::func_get_entity_type() {
+    return global->farm[posY][posX];
+}
+
 
 #define freep(ptr) if (ptr != nullptr) { delete ptr; ptr = nullptr; }
 
@@ -290,6 +347,15 @@ class Node {
             Value x = child1->execute(runtime); CHECK(x);
             runtime->charge(x.valueInt);
             // runtime->charge()
+        }
+        else if (strcmp(dataStr, "spawn_drone") == 0) {
+            EXPECT(child1);
+            Value x = child1->execute(runtime); CHECK(x); CHECK_TYPE(x, Func);
+            Runtime* runtime2 = runtime->global->spawnRuntime();
+            // TODO: set args
+            // TODO: parallel execution
+            // x.valueFunc->execute(runtime2);
+            runtime->global->killRuntime(runtime2);
         }
 
         return UNKNOWN;
@@ -485,14 +551,16 @@ int main() {
     //     ->then(call_internal("print", eq(call_internal("get_entity_type"), entity(Entities::Empty))))
     // ;
 
-    Node* program = def("my_func", call_internal("print", num(123123)));
+    Node* program = def("my_func", call_internal("print", num(676767)));
     
     program->then(set("x", num(12)))
         ->then(stmt(call_internal("print", get("x"))))
-        ->then(stmt(call("my_func")))
+        ->then(stmt(call_internal("spawn_drone", get("my_func"))))
     
     ;
-    Runtime* runtime = new Runtime;
+
+    Global* global = new Global;
+    Runtime* runtime = global->getRootRuntime();
 
     std::cout << "start" << std::endl;
 
@@ -510,7 +578,7 @@ int main() {
     std::cout << "Tick count: " << runtime->getTicks() << std::endl;
 
     delete program;
-    delete runtime;
+    delete global;
 
     std::cout << "Node count after cleanup: " << _Node_count << std::endl;
 
