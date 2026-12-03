@@ -2,10 +2,14 @@
 #include <cstring>
 
 enum InstructionType {
-    IntegerLiteral,
+    Literal,
     BinaryOp,
     Assignment,
     Lookup,
+    FuncCallInternal,
+    FuncCall,
+
+    Expr,
 };
 
 enum NodeType {
@@ -15,34 +19,70 @@ enum NodeType {
 
 const int NOT_FOUND = 2147483647;
 
-enum ValueType { Int, Double, Unknown };
+enum ValueType { Int, Double, Func, Unknown, Error };
 
-#define UNKNOWN Value { Unknown }
+
+
+class Node;
+class Global;
+
+
+
+
+#define UNKNOWN Value { }
 
 #define _inner(x) value ## x
-#define _binaryNatural(thisType, _op, otherType) if (op == (#_op[0]) && type == thisType && other.type == otherType) { return Value { _inner(thisType) _op _inner(otherType) }; }
+#define _binaryNatural(_opchar, _op, thisType, otherType) if (op == (#_opchar[0]) && type == thisType && other.type == otherType) { return Value { _inner(thisType) _op other._inner(otherType) }; }
+#define _binaryBinary(opchar, op, type1, type2) _binaryNatural(opchar, op, type1, type1) _binaryNatural(opchar, op, type1, type2) _binaryNatural(opchar, op, type2, type1) _binaryNatural(opchar, op, type2, type2)
 
 class Value {
+    public:
     ValueType type;
     int valueInt;
     double valueDouble;
+    Node* valueFunc;
+    const char* valueError;
 
-    public:
-    Value(int value) { valueInt = value; }
-    Value(double value) { valueDouble = value; }
+    Value() { type = Unknown; }
+    Value(int value) { type = Int; valueInt = value; }
+    Value(double value) { type = Double; valueDouble = value; }
+    Value(Node* value) { type = Func; valueFunc = value; }
+    Value(const char* value) { type = Error; valueError = value; }
+
+    ValueType getType() const { return type; }
 
     Value binaryOp(char op, Value other) {
-        _binaryNatural(Int, +, Int)
-        _binaryNatural(Int, +, Double)
-        _binaryNatural(Double, +, Int)
-        _binaryNatural(Double, +, Double)
+        _binaryBinary(+, +, Int, Double)
+        _binaryBinary(-, -, Int, Double)
+        _binaryBinary(*, *, Int, Double)
+        _binaryBinary(=, ==, Int, Double)
         return UNKNOWN;
+    }
+
+    friend std::ostream& operator<<(std::ostream& os, const Value& value) {
+        switch (value.type) {
+            case Int:
+                os << value.valueInt;
+                break;
+            case Double:
+                os << value.valueDouble;
+                break;
+            case Func:
+                os << "<Func>";
+                break;
+            case Error:
+                os << "<Error>";
+                break;
+            case Unknown:
+                os << "<Unknown>";
+                break;
+        }
+        return os;
     }
 };
 
-
 struct STNode {
-    char* name; // cstring
+    const char* name; // cstring
     Value data; // todo: other types
     STNode* next;
 
@@ -51,17 +91,17 @@ struct STNode {
         delete next;
     }
 
-    Value get(char* name) {
+    Value get(const char* name) {
         if (strcmp(this->name, name) == 0) {
             return data;
         }
         if (next == nullptr) {
-            return NOT_FOUND;
+            return UNKNOWN;
         }
         return next->get(name);
     }
 
-    void set(char* name, Value value) {
+    void set(const char* name, Value value) {
         if (strcmp(this->name, name) == 0) {
             data = value;
             return;
@@ -73,42 +113,188 @@ struct STNode {
         }
         next->set(name, value);
     }
+
+    void dump() {
+        std::cout << name << ": " << data << "\n";
+        if (next != nullptr) next->dump();
+    }
 };
 
-class Runtime {
+struct CallStack {
     STNode* symbolTable;
+    CallStack* parent = nullptr;
+
+    CallStack() {
+        symbolTable = new STNode { "@root", 0, nullptr };
+    }
+
+    ~CallStack() {
+        delete symbolTable;
+    }
+
+    Value get(const char* name) {
+        CallStack* p = this;
+        while (p != nullptr) {
+            Value found = p->symbolTable->get(name);
+            if (found.type != Unknown) {
+                return found;
+            }
+            p = p->parent;
+        }
+        return UNKNOWN;
+    }
+
+    void set(const char* name, Value value) {
+        symbolTable->set(name, value);
+    }
+
+    CallStack* spawn() {
+        CallStack* inner = new CallStack;
+        inner->parent = this;
+        return inner;
+    }
+
+    CallStack* finish() {
+        CallStack* parent_ = parent;
+        delete this;
+        return parent_;
+    }
+};
+
+enum class Entities {
+    Empty,
+    Apple,
+    Bush,
+    Cactus,
+    Carrots,
+    Dead_Pumpkin,
+    Dinosaur,
+    Grass,
+    Hedge,
+    Pumpkins,
+    Sunflowers,
+    Treasure,
+};
+
+enum class Grounds { Grassland, Soil };
+
+class Global {
+    public:
+    Entities farm[32][32];
+    Grounds ground[32][32];
+
+    unsigned long long ticks = 0;
+
+    Global() {
+        for (int i = 0; i < 32; i++) {
+            for (int j = 0; j < 32; j++) {
+                farm[i][j] = Entities::Empty;
+            }
+        }
+        for (int i = 0; i < 32; i++) {
+            for (int j = 0; j < 32; j++) {
+                ground[i][j] = Grounds::Grassland;
+            }
+        }
+    }
+
+    void charge(unsigned long long ticksToAdd) {
+        // TODO: parallel
+        ticks += ticksToAdd;
+    }
+};
+
+
+
+class Runtime {
+    Global* global;
+    int posX = 0;
+    int posY = 0;
+
+    // STNode* symbolTable;
+    CallStack* callStack;
     unsigned long long ticks;
 
     public:
     Runtime() {
-        symbolTable = new STNode { "@root", 0, nullptr };
+        global = new Global;
+        callStack = new CallStack;
         ticks = 0;
     }
 
     ~Runtime() {
-        delete symbolTable;
+        delete global;
+        delete callStack;
     }
 
     void charge(unsigned long long ticksToAdd) {
         ticks += ticksToAdd;
+        global->charge(ticksToAdd);
     }
 
-    Value varLookup(char* name) {
-        return symbolTable->get(name);
+    Value varLookup(const char* name) {
+        return callStack->get(name);
     }
 
-    void varAssign(char* name, Value value) {
-        symbolTable->set(name, value);
+    void varAssign(const char* name, Value value) {
+        callStack->set(name, value);
     }
 
     unsigned long long getTicks() { return ticks; }
+
+    void dumpSt() {
+        std::cout << "Symbol Table:\n";
+        callStack->symbolTable->dump();
+    }
+
+    Entities func_get_entity_type() {
+        return global->farm[posY][posX];
+    }
+
+    void enterFrame() {
+        callStack = callStack->spawn();
+    }
+
+    void exitFrame() {
+        callStack = callStack->finish();
+    }
 };
 
 #define freep(ptr) if (ptr != nullptr) { delete ptr; ptr = nullptr; }
 
 int _Node_count = 0;
 
+#define CHECK(val) if (val.getType() == Error) return val;
+#define CHECK_TYPE(val, type) if (val.getType() != type) return Value { "Expected type '" #type "'" };
+#define EXPECT(child) if (child == nullptr) return Value { "Expected " #child " to not be nullptr" };
+
 class Node {
+    private:
+
+    Value funcCallInternal(Runtime* runtime) {
+        // assume self is funcCall
+
+        if (strcmp(dataStr, "get_entity_type") == 0) {
+            runtime->charge(1);
+            return Value { static_cast<int>(runtime->func_get_entity_type()) };
+        }
+        
+        else if (strcmp(dataStr, "print") == 0) { // temp
+            runtime->charge(1000);
+            EXPECT(child1);
+            Value x = child1->execute(runtime); CHECK(x);
+            std::cout << x << std::endl;
+        }
+        else if (strcmp(dataStr, "sleep") == 0) {
+            EXPECT(child1);
+            Value x = child1->execute(runtime); CHECK(x);
+            runtime->charge(x.valueInt);
+            // runtime->charge()
+        }
+
+        return UNKNOWN;
+    }
+
     public:
     NodeType type;
     InstructionType itype;
@@ -122,7 +308,8 @@ class Node {
     
     int dataInt = 0;
     char dataChar = '\0';
-    char* dataStr = nullptr;
+    const char* dataStr = nullptr;
+    Value dataValue = UNKNOWN;
 
     Node(NodeType type, InstructionType itype) {
         this->type = type;
@@ -144,21 +331,57 @@ class Node {
 
         if (type == Expression) {
             switch (itype) {
-                case IntegerLiteral:
+                case Literal:
                     runtime->charge(0); // intentional, free
-                    return Value { dataInt };
-                case BinaryOp:
+                    return dataValue;
+                case BinaryOp: {
                     runtime->charge(1);
-                    return (child1->execute(runtime)).binaryOp(dataChar, child2->execute(runtime));
+                    EXPECT(child1) EXPECT(child2)
+                    Value left = child1->execute(runtime); CHECK(left)
+                    Value right = child2->execute(runtime); CHECK(right)
+                    return left.binaryOp(dataChar, right);
+                }
+                case FuncCallInternal:
+                    return this->funcCallInternal(runtime);
+                case FuncCall: {
+                    Value func = runtime->varLookup(dataStr);
+                    if (func.type != Func) { return Value { "Object not callable" }; };
+                    Value arg1 = UNKNOWN, arg2 = UNKNOWN, arg3 = UNKNOWN;
+                    if (child1 != nullptr) {
+                        arg1 = child1->execute(runtime); CHECK(arg1);
+                    }
+                    if (child2 != nullptr) {
+                        arg2 = child2->execute(runtime); CHECK(arg2);
+                    }
+                    if (child3 != nullptr) {
+                        arg3 = child3->execute(runtime); CHECK(arg3);
+                    }
+                    runtime->enterFrame();
+                    runtime->varAssign("arg1", arg1);
+                    runtime->varAssign("arg2", arg2);
+                    runtime->varAssign("arg3", arg3);
+                    Value ret = func.valueFunc->execute(runtime);
+                    runtime->exitFrame();
+                    return ret;
+                }
+                case Lookup:
+                    return runtime->varLookup(dataStr);
             }
         } else {
             switch (itype) {
-                case Assignment:
+                case Assignment: {
                     runtime->charge(0);
-                    runtime->varAssign(dataStr, child1->execute(runtime));
+                    Value x = child1->execute(runtime); CHECK(x);
+                    runtime->varAssign(dataStr, x);
+                    break;
+                }
+                case Expr: {
+                    Value x = inner->execute(runtime); CHECK(x);
+                    break;
+                }
             }
             if (next != nullptr) {
-                next->execute(runtime);
+                Value x = next->execute(runtime); CHECK(x);
             }
         }
 
@@ -173,7 +396,7 @@ class Node {
     void dump() {
         if (type == Expression) {
             std::cout << '('; 
-            if (itype == IntegerLiteral) std::cout << dataInt;
+            if (itype == Literal) std::cout << dataValue;
             if (itype == BinaryOp) { child1->dump(); std::cout << dataChar; child2->dump(); }
             std::cout << ')';
         } else {
@@ -182,47 +405,114 @@ class Node {
     }
 };
 
+Node* val(Value value) {
+    Node* node = new Node { Expression, Literal };
+    node->dataValue = value;
+    return node;
+}
+
 Node* num(int x) {
-    Node* node = new Node { Expression, IntegerLiteral };
-    node->dataInt = x;
+    Node* node = new Node { Expression, Literal };
+    node->dataValue = Value { x };
     return node;
 }
 
-Node* add(Node* left, Node* right) {
-    Node* node = new Node { Expression, BinaryOp };
-    node->dataChar = '+';
-    node->child1 = left;
-    node->child2 = right;
-    return node;
+Node* entity(Entities ent) {
+    return num(static_cast<int>(ent));
 }
 
-Node* get(char* name) {
-    Node* node = new Node { Instruction, Lookup };
+#define defBinary(name, op) Node* name(Node* left, Node* right) { \
+    Node* node = new Node { Expression, BinaryOp }; \
+    node->dataChar = (#op[0]); \
+    node->child1 = left; \
+    node->child2 = right; \
+    return node; \
+}
+
+defBinary(add, +)
+defBinary(sub, -)
+defBinary(mul, *)
+defBinary(eq, =)
+
+Node* get(const char* name) {
+    Node* node = new Node { Expression, Lookup };
     node->dataStr = name;
     return node;
 }
 
-Node* set(char* name, Node* data) {
+Node* set(const char* name, Node* data) {
     Node* node = new Node { Instruction, Assignment };
     node->dataStr = name;
     node->child1 = data;
     return node;
 }
 
+Node* call_internal(const char* name, Node* arg1 = nullptr, Node* arg2 = nullptr, Node* arg3 = nullptr) {
+    Node* node = new Node { Expression, FuncCallInternal };
+    node->dataStr = name;
+    node->child1 = arg1;
+    node->child2 = arg2;
+    node->child3 = arg3;
+    return node;
+}
+
+Node* call(const char* name, Node* arg1 = nullptr, Node* arg2 = nullptr, Node* arg3 = nullptr) {
+    Node* node = new Node { Expression, FuncCall };
+    node->dataStr = name;
+    node->child1 = arg1;
+    node->child2 = arg2;
+    node->child3 = arg3;
+    return node;
+}
+
+Node* def(const char* name, Node* inner) {
+    Value func = Value { inner };
+    return set(name, val(func));
+}
+
+Node* stmt(Node* inner) {
+    Node* node = new Node { Instruction, Expr };
+    node->inner = inner;
+    return node;
+}
+
 int main() {
-    Node* program = set("x", add(num(3), num(9)));
-    program
-        ->then(set("y", add(num(9), get("x"))))
-        ->then(set("z", num(5)));
+    // Node* program = set("x", mul(num(3), num(9)));
+    // program
+    //     ->then(set("y", sub(num(9), get("x"))))
+    //     ->then(set("z", get("y")))
+    //     // ->then(call("print", eq(num(-18), get("z"))))
+    //     ->then(call_internal("print", eq(call_internal("get_entity_type"), entity(Entities::Empty))))
+    // ;
+
+    Node* program = def("my_func", call_internal("print", num(123123)));
+    
+    program->then(set("x", num(12)))
+        ->then(stmt(call_internal("print", get("x"))))
+        ->then(stmt(call("my_func")))
+    
+    ;
     Runtime* runtime = new Runtime;
 
-    program->execute(runtime);
+    std::cout << "start" << std::endl;
+
+    Value result = program->execute(runtime);
+    std::cout << std::endl;
+    std::cout << std::endl;
+    runtime->dumpSt();
+
+    if (result.type == Error) {
+        std::cout << "\033[1;31mError:\033[m" << std::endl;
+        std::cout << result.valueError << std::endl;
+        return 0;
+    }
 
     std::cout << "Tick count: " << runtime->getTicks() << std::endl;
 
     delete program;
+    delete runtime;
 
-    std::cout << "Node count: " << _Node_count << std::endl;
+    std::cout << "Node count after cleanup: " << _Node_count << std::endl;
 
     return 0;
 }
