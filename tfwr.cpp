@@ -182,14 +182,14 @@ class Runtime {
 
     // STNode* symbolTable;
     CallStack* callStack;
-    unsigned long long ticks;
+    unsigned long long ticks = 0;
 
     public:
+    unsigned long long offset = 0;
     Global* global;
 
     Runtime() {
         callStack = new CallStack;
-        ticks = 0;
     }
 
     ~Runtime() {
@@ -225,9 +225,68 @@ class Runtime {
 };
 
 
+// // does not own the runtimes
+// struct ExecPQNode {
+//     Runtime* runtime;
+//     unsigned long long nextTick;
+//     ExecPQNode* next;
+// };
+
+// struct ExecPQ {
+//     ExecPQNode* head;
+//     ExecPQ() {
+//         head = nullptr;
+//     }
+
+//     ~ExecPQ() {
+//         while (!isEmpty()) dequeue();
+//     }
+
+//     bool isEmpty() const {
+//         return head == nullptr;
+//     }
+
+//     void enqueue(Runtime* runtime, unsigned long long nextTick) {
+//         ExecPQNode* node = new ExecPQNode;
+//         node->runtime = runtime;
+//         node->nextTick = nextTick;
+//         if (isEmpty() || nextTick < head->nextTick) {
+//             node->next = isEmpty() ? nullptr : head->next;
+//             head = node;
+//             return;
+//         }
+//         ExecPQNode* ptr = head;
+//         while (ptr->next != nullptr) {
+//             if (nextTick < ptr->next->nextTick) {
+//                 node->next = ptr->next;
+//                 ptr->next = node;
+//                 return;
+//             }
+//             ptr = ptr->next;
+//         }
+//         ptr->next = node;
+//         node->next = nullptr;
+//     }
+
+//     void dequeue() {
+//         if (isEmpty()) return;
+//         ExecPQNode* toDelete = head;
+//         head = head->next;
+//         delete toDelete;
+//     }
+// };
+
 struct RuntimeNode {
     Runtime* runtime;
     RuntimeNode* next;
+
+    unsigned long long nextTick = 0;
+
+    Node* program;
+
+    void runStep() {
+
+    }
 };
 
 class Global {
@@ -265,6 +324,23 @@ class Global {
         }
     }
 
+    Value run(Node* program) {
+        while (true) {
+            bool runned = false;
+            RuntimeNode* node = runtimes;
+            while (node != nullptr) {
+                if (node->nextTick == ticks) {
+                    node->runStep();
+                    runned = true;
+                }
+                node = node->next;
+            }
+            if (!runned) break;
+            ticks++;
+        }
+        return UNKNOWN;
+    }
+
     Runtime* getRootRuntime() {
         return runtimes->runtime;
     }
@@ -272,7 +348,11 @@ class Global {
     Runtime* spawnRuntime() {
         Runtime* newRuntime = new Runtime;
         newRuntime->global = this;
-        RuntimeNode* temp = new RuntimeNode { newRuntime, nullptr };
+        newRuntime->offset = ticks;
+
+        RuntimeNode* temp = new RuntimeNode { newRuntime, nullptr, ticks };
+        // executed immediately, since traversed based on spawn order
+        
         RuntimeNode* ptr = runtimes;
         while (ptr->next != nullptr) ptr = ptr->next;
         ptr->next = temp;
@@ -333,7 +413,6 @@ class Node {
         }
         
         else if (strcmp(dataStr, "print") == 0) { // temp
-            runtime->charge(1000);
             EXPECT(child1);
             Value x = child1->execute(runtime); CHECK(x);
             std::cout << x << std::endl;
@@ -483,6 +562,10 @@ class Node {
     }
 };
 
+
+
+// Helpers
+
 Node* val(Value value) {
     Node* node = new Node { Expression, Literal };
     node->dataValue = value;
@@ -563,25 +646,33 @@ int main() {
     //     ->then(call_internal("print", eq(call_internal("get_entity_type"), entity(Entities::Empty))))
     // ;
 
-    Node* program = def("my_func", call_internal("print", num(676767)));
+    Node* my_func = call_internal("print", num(1));
+    my_func->then(call_internal("sleep", num(400)))
+        ->then(call_internal("print", num(3)))
+        ->then(call_internal("sleep", num(400)))
+        ->then(call_internal("print", num(5)));
+
+    Node* program = def("my_func", my_func);
     
-    program->then(set("x", num(12)))
-        ->then(stmt(call_internal("print", get("x"))))
+    program
         ->then(stmt(call_internal("spawn_drone", get("my_func"))))
-    
+        ->then(call_internal("print", num(2)))
+        ->then(call_internal("sleep", num(400)))
+        ->then(call_internal("print", num(4)));
     ;
 
     Global* global = new Global;
-    Runtime* runtime = global->getRootRuntime();
+    // Runtime* runtime = global->getRootRuntime();
 
     std::cout << "[SYS] Begin Execution" << std::endl;
     
-    Value result = program->execute(runtime);
+    // Value result = program->execute(runtime);
+    Value result = global->run(program);
 
     std::cout << std::endl;
     std::cout << "[SYS] End Execution" << std::endl;
     std::cout << std::endl;
-    runtime->dumpSt();
+    // runtime->dumpSt();
 
     if (result.type == Error) {
         std::cout << "\033[1;31mError:\033[m" << std::endl;
@@ -589,7 +680,7 @@ int main() {
         return 0;
     }
 
-    std::cout << "Tick count: " << runtime->getTicks() << std::endl;
+    std::cout << "Tick count: " << global->ticks << std::endl;
 
     std::cout << std::endl;
     std::cout << std::endl;
