@@ -2,6 +2,8 @@
 #include <cstring>
 #include "enums.cpp"
 
+
+
 enum InstructionType {
     Literal,
     BinaryOp,
@@ -77,6 +79,35 @@ class Value {
         return os;
     }
 };
+
+
+
+
+#define opcase(name) case OpType::name: os << #name; break;
+
+struct Op {
+    OpType type;
+    const char* data;
+    Value value;
+
+    friend std::ostream& operator<<(std::ostream& os, const Op& op) {
+        switch (op.type) {
+            opcase(PUSH) opcase(POP) opcase(GET) 
+            opcase(SET) opcase(ADD) opcase(SUB) 
+            opcase(MUL) opcase(EQ) opcase(NE) 
+            opcase(LT) opcase(LE) opcase(GT) 
+            opcase(GE) opcase(JUMP) opcase(JUMP_IF_FALSE) 
+            opcase(CALL_INTERNAL) opcase(CALL) opcase(RET) 
+        }
+        return os;
+    }
+
+};
+
+
+
+
+
 
 struct STNode {
     const char* name; // cstring
@@ -383,6 +414,14 @@ struct Op;
 struct OpsNode {
     OpsNode* before;
     Op* ops;
+    unsigned long long size;
+
+    void dump() {
+        if (before != nullptr) before->dump();
+        for (unsigned long long i = 0; i < size; i++) {
+            std::cout << ops[i] << std::endl;
+        }
+    }
 };
 
 
@@ -394,6 +433,9 @@ int _Node_count = 0;
 #define CHECK(val) if (val.getType() == Error) return val;
 #define CHECK_TYPE(val, type) if (val.getType() != type) return Value { "Expected type '" #type "'" };
 #define EXPECT(child) if (child == nullptr) return Value { "Expected " #child " to not be nullptr" };
+
+#define EXPECTa(child) if (child == nullptr) { std::cout << "Expected " #child " to not be nullptr" << std::endl; std::exit(-1); }
+
 
 class Node {
     private:
@@ -529,73 +571,113 @@ class Node {
     }
 
     OpsNode* genOps() {
-        OpsNode* opsNode;
+        OpsNode* opsNode = new OpsNode;
+        opsNode->before = nullptr;
         
         if (type == Expression) {
             if (itype == Literal) {
                 Op* ops = new Op [1];
                 ops[0].type = OpType::PUSH;
                 ops[0].value = dataValue;
+                opsNode->size = 1;
+                opsNode->ops = ops;
             } else if (itype == BinaryOp) {
-                // EXPECT(child1) EXPECT(child2)
-                // TODO: error handling in opcode generation
-                // OpsNode*
+                EXPECTa(child1) EXPECTa(child2)
+                OpsNode* c1 = child1->genOps();
+                OpsNode* c2 = child2->genOps();
+                c2->before = c1;
+                Op* ops = new Op [1];
+                if (dataChar == '+') ops[0].type = OpType::ADD;
+                else if (dataChar == '-') ops[0].type = OpType::SUB;
+                else if (dataChar == '*') ops[0].type = OpType::MUL;
+                else if (dataChar == '=') ops[0].type = OpType::EQ;
+                else {
+                    std::cout << "Unknown dataChar " << dataChar << std::endl;
+                    std::exit(-1);
+                }
+                opsNode->size = 1;
+                opsNode->ops = ops;
+                opsNode->before = c2;
+            } else if (itype == FuncCallInternal) {
+                OpsNode* before = nullptr;
+                if (child1 != nullptr) {
+                    OpsNode* c1 = child1->genOps();
+                    if (child2 == nullptr) {
+                        before = c1;
+                    } else {
+                        OpsNode* c2 = child2->genOps();
+                        c2->before = c1;
+                        if (child3 == nullptr) {
+                            before = c2;
+                        } else {
+                            OpsNode* c3 = child3->genOps();
+                            c3->before = c2;
+                            before = c3;
+                        }
+                    }
+                }
+                Op* ops = new Op [1];
+                ops[0].type = OpType::CALL_INTERNAL;
+                ops[0].data = dataStr;
+                opsNode->size = 1;
+                opsNode->ops = ops;
+                opsNode->before = before;
+                
+            } else if (itype == FuncCall) {
+                OpsNode* before = nullptr;
+                if (child1 != nullptr) {
+                    OpsNode* c1 = child1->genOps();
+                    if (child2 == nullptr) {
+                        before = c1;
+                    } else {
+                        OpsNode* c2 = child2->genOps();
+                        c2->before = c1;
+                        if (child3 == nullptr) {
+                            before = c2;
+                        } else {
+                            OpsNode* c3 = child3->genOps();
+                            c3->before = c2;
+                            before = c3;
+                        }
+                    }
+                }
+                Op* ops = new Op [2];
+                ops[0].type = OpType::GET;
+                ops[0].data = dataStr;
+                ops[1].type = OpType::CALL;
+                opsNode->size = 2;
+                opsNode->ops = ops;
+                opsNode->before = before;
+            } else if (itype == Lookup) {
+                Op* ops = new Op [1];
+                ops[0].type = OpType::GET;
+                ops[0].data = dataStr;
+                opsNode->size = 1;
+                opsNode->ops = ops;
             }
-            // switch (itype) {
-            //     case Literal:
-            //         break
-            //     case BinaryOp: {
-            //         runtime->charge(1);
-            //         Value left = child1->execute(runtime); CHECK(left)
-            //         Value right = child2->execute(runtime); CHECK(right)
-            //         return left.binaryOp(dataChar, right);
-            //     }
-            //     case FuncCallInternal:
-            //         return this->funcCallInternal(runtime);
-            //     case FuncCall: {
-            //         Value func = runtime->varLookup(dataStr);
-            //         if (func.type != Func) { return Value { "Object not callable" }; };
-            //         Value arg1 = UNKNOWN, arg2 = UNKNOWN, arg3 = UNKNOWN;
-            //         if (child1 != nullptr) {
-            //             arg1 = child1->execute(runtime); CHECK(arg1);
-            //         }
-            //         if (child2 != nullptr) {
-            //             arg2 = child2->execute(runtime); CHECK(arg2);
-            //         }
-            //         if (child3 != nullptr) {
-            //             arg3 = child3->execute(runtime); CHECK(arg3);
-            //         }
-            //         runtime->enterFrame();
-            //         runtime->varAssign("arg1", arg1);
-            //         runtime->varAssign("arg2", arg2);
-            //         runtime->varAssign("arg3", arg3);
-            //         Value ret = func.valueFunc->execute(runtime);
-            //         runtime->exitFrame();
-            //         return ret;
-            //     }
-            //     case Lookup:
-            //         return runtime->varLookup(dataStr);
-            // }
+        } else {
+            if (itype == Assignment) {
+                EXPECTa(child1);
+                opsNode->before = child1->genOps();
+                Op* ops = new Op [1];
+                ops[0].type = OpType::SET;
+                ops[0].data = dataStr;
+                opsNode->size = 1;
+                opsNode->ops = ops;
+            } else if (itype == Expr) {
+                opsNode->size = 0;
+                opsNode->ops = nullptr;
+                opsNode->before = inner->genOps();
+            }
+            if (next != nullptr) {
+                OpsNode* nextOps = next->genOps();
+                OpsNode* ptr = nextOps;
+                while (ptr->before != nullptr) ptr = ptr->before;
+                ptr->before = opsNode;
+                return nextOps;
+            }
         }
-        // else {
-        //     switch (itype) {
-        //         case Assignment: {
-        //             runtime->charge(0);
-        //             Value x = child1->execute(runtime); CHECK(x);
-        //             runtime->varAssign(dataStr, x);
-        //             break;
-        //         }
-        //         case Expr: {
-        //             Value x = inner->execute(runtime); CHECK(x);
-        //             break;
-        //         }
-        //     }
-        //     if (next != nullptr) {
-        //         Value x = next->execute(runtime); CHECK(x);
-        //     }
-        // }
-
-        return nullptr;
+        return opsNode;
     }
 
     void dump() {
@@ -628,47 +710,7 @@ class Node {
 
 
 
-enum class OpType {
-    PUSH, // arg: value
-    POP,
 
-    // local vars
-    GET, // arg: name
-    SET, // arg: name
-
-    // operators, no args
-    ADD,
-    SUB,
-    MUL,
-    EQ,
-    NE,
-    LT,
-    LE,
-    GT,
-    GE,
-
-    JUMP,
-    JUMP_IF_FALSE,
-
-    CALL_INTERNAL, // arg: name
-    CALL, // no arg, calls the Func object on stack
-
-    RET, // default is UNKNOWN which corresponds to None
-};
-
-struct Op {
-    OpType type;
-    const char* data;
-    Value value;
-};
-
-// def my_func(): ...
-// -> PUSH Value(Func, addr) SET my_func
-// my_func() -> GET my_func, CALL
-
-Op* genOps(Node* node) {
-    return nullptr;
-}
 
 
 
@@ -754,20 +796,30 @@ int main() {
     //     ->then(call_internal("print", eq(call_internal("get_entity_type"), entity(Entities::Empty))))
     // ;
 
-    Node* my_func = call_internal("print", num(1));
-    my_func->then(call_internal("sleep", num(400)))
-        ->then(call_internal("print", num(3)))
-        ->then(call_internal("sleep", num(400)))
-        ->then(call_internal("print", num(5)));
+    // Node* my_func = call_internal("print", num(1));
+    // my_func->then(call_internal("sleep", num(400)))
+    //     ->then(call_internal("print", num(3)))
+    //     ->then(call_internal("sleep", num(400)))
+    //     ->then(call_internal("print", num(5)));
 
-    Node* program = def("my_func", my_func);
+    // Node* program = def("my_func", my_func);
     
-    program
-        ->then(stmt(call_internal("spawn_drone", get("my_func"))))
-        ->then(call_internal("print", num(2)))
-        ->then(call_internal("sleep", num(400)))
-        ->then(call_internal("print", num(4)));
-    ;
+    // program
+    //     ->then(stmt(call_internal("spawn_drone", get("my_func"))))
+    //     ->then(call_internal("print", num(2)))
+    //     ->then(call_internal("sleep", num(400)))
+    //     ->then(call_internal("print", num(4)));
+    // ;
+
+    Node* program = set("x", add(num(123), num(456)));
+    program->then(set("y", eq(num(99), get("x"))));
+
+    std::cout << "Calling genOps\n";
+    OpsNode* ops = program->genOps();
+    std::cout << "genOps finished, dumping:\n";
+    ops->dump();
+
+    return 0;
 
     Global* global = new Global;
     // Runtime* runtime = global->getRootRuntime();
