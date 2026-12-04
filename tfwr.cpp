@@ -1,5 +1,6 @@
 #include <iostream>
 #include <cstring>
+#include "enums.cpp"
 
 enum InstructionType {
     Literal,
@@ -116,20 +117,20 @@ struct STNode {
     }
 };
 
-struct CallStack {
+struct CallFrame {
     STNode* symbolTable;
-    CallStack* parent = nullptr;
+    CallFrame* parent = nullptr;
 
-    CallStack() {
+    CallFrame() {
         symbolTable = new STNode { "@root", 0, nullptr };
     }
 
-    ~CallStack() {
+    ~CallFrame() {
         delete symbolTable;
     }
 
     Value get(const char* name) {
-        CallStack* p = this;
+        CallFrame* p = this;
         while (p != nullptr) {
             Value found = p->symbolTable->get(name);
             if (found.type != Unknown) {
@@ -144,35 +145,19 @@ struct CallStack {
         symbolTable->set(name, value);
     }
 
-    CallStack* spawn() {
-        CallStack* inner = new CallStack;
+    CallFrame* spawn() {
+        CallFrame* inner = new CallFrame;
         inner->parent = this;
         return inner;
     }
 
-    CallStack* finish() {
-        CallStack* parent_ = parent;
+    CallFrame* finish() {
+        CallFrame* parent_ = parent;
         delete this;
         return parent_;
     }
 };
 
-enum class Entities {
-    Empty,
-    Apple,
-    Bush,
-    Cactus,
-    Carrots,
-    Dead_Pumpkin,
-    Dinosaur,
-    Grass,
-    Hedge,
-    Pumpkins,
-    Sunflowers,
-    Treasure,
-};
-
-enum class Grounds { Grassland, Soil };
 
 
 
@@ -181,7 +166,7 @@ class Runtime {
     int posY = 0;
 
     // STNode* symbolTable;
-    CallStack* callStack;
+    CallFrame* callFrame;
     unsigned long long ticks = 0;
 
     public:
@@ -189,38 +174,38 @@ class Runtime {
     Global* global;
 
     Runtime() {
-        callStack = new CallStack;
+        callFrame = new CallFrame;
     }
 
     ~Runtime() {
-        delete callStack;
+        delete callFrame;
     }
 
     void charge(unsigned long long ticksToAdd);
 
     Value varLookup(const char* name) {
-        return callStack->get(name);
+        return callFrame->get(name);
     }
 
     void varAssign(const char* name, Value value) {
-        callStack->set(name, value);
+        callFrame->set(name, value);
     }
 
     unsigned long long getTicks() { return ticks; }
 
     void dumpSt() {
         std::cout << "Symbol Table:\n";
-        callStack->symbolTable->dump();
+        callFrame->symbolTable->dump();
     }
 
     Entities func_get_entity_type();
 
     void enterFrame() {
-        callStack = callStack->spawn();
+        callFrame = callFrame->spawn();
     }
 
     void exitFrame() {
-        callStack = callStack->finish();
+        callFrame = callFrame->finish();
     }
 };
 
@@ -393,6 +378,15 @@ Entities Runtime::func_get_entity_type() {
 }
 
 
+struct Op;
+
+struct OpsNode {
+    OpsNode* before;
+    Op* ops;
+};
+
+
+
 #define freep(ptr) if (ptr != nullptr) { delete ptr; ptr = nullptr; }
 
 int _Node_count = 0;
@@ -534,6 +528,76 @@ class Node {
         return next;
     }
 
+    OpsNode* genOps() {
+        OpsNode* opsNode;
+        
+        if (type == Expression) {
+            if (itype == Literal) {
+                Op* ops = new Op [1];
+                ops[0].type = OpType::PUSH;
+                ops[0].value = dataValue;
+            } else if (itype == BinaryOp) {
+                // EXPECT(child1) EXPECT(child2)
+                // TODO: error handling in opcode generation
+                // OpsNode*
+            }
+            // switch (itype) {
+            //     case Literal:
+            //         break
+            //     case BinaryOp: {
+            //         runtime->charge(1);
+            //         Value left = child1->execute(runtime); CHECK(left)
+            //         Value right = child2->execute(runtime); CHECK(right)
+            //         return left.binaryOp(dataChar, right);
+            //     }
+            //     case FuncCallInternal:
+            //         return this->funcCallInternal(runtime);
+            //     case FuncCall: {
+            //         Value func = runtime->varLookup(dataStr);
+            //         if (func.type != Func) { return Value { "Object not callable" }; };
+            //         Value arg1 = UNKNOWN, arg2 = UNKNOWN, arg3 = UNKNOWN;
+            //         if (child1 != nullptr) {
+            //             arg1 = child1->execute(runtime); CHECK(arg1);
+            //         }
+            //         if (child2 != nullptr) {
+            //             arg2 = child2->execute(runtime); CHECK(arg2);
+            //         }
+            //         if (child3 != nullptr) {
+            //             arg3 = child3->execute(runtime); CHECK(arg3);
+            //         }
+            //         runtime->enterFrame();
+            //         runtime->varAssign("arg1", arg1);
+            //         runtime->varAssign("arg2", arg2);
+            //         runtime->varAssign("arg3", arg3);
+            //         Value ret = func.valueFunc->execute(runtime);
+            //         runtime->exitFrame();
+            //         return ret;
+            //     }
+            //     case Lookup:
+            //         return runtime->varLookup(dataStr);
+            // }
+        }
+        // else {
+        //     switch (itype) {
+        //         case Assignment: {
+        //             runtime->charge(0);
+        //             Value x = child1->execute(runtime); CHECK(x);
+        //             runtime->varAssign(dataStr, x);
+        //             break;
+        //         }
+        //         case Expr: {
+        //             Value x = inner->execute(runtime); CHECK(x);
+        //             break;
+        //         }
+        //     }
+        //     if (next != nullptr) {
+        //         Value x = next->execute(runtime); CHECK(x);
+        //     }
+        // }
+
+        return nullptr;
+    }
+
     void dump() {
         if (type == Expression) {
             std::cout << '('; 
@@ -561,6 +625,50 @@ class Node {
         }
     }
 };
+
+
+
+enum class OpType {
+    PUSH, // arg: value
+    POP,
+
+    // local vars
+    GET, // arg: name
+    SET, // arg: name
+
+    // operators, no args
+    ADD,
+    SUB,
+    MUL,
+    EQ,
+    NE,
+    LT,
+    LE,
+    GT,
+    GE,
+
+    JUMP,
+    JUMP_IF_FALSE,
+
+    CALL_INTERNAL, // arg: name
+    CALL, // no arg, calls the Func object on stack
+
+    RET, // default is UNKNOWN which corresponds to None
+};
+
+struct Op {
+    OpType type;
+    const char* data;
+    Value value;
+};
+
+// def my_func(): ...
+// -> PUSH Value(Func, addr) SET my_func
+// my_func() -> GET my_func, CALL
+
+Op* genOps(Node* node) {
+    return nullptr;
+}
 
 
 
