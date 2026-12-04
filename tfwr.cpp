@@ -17,11 +17,7 @@ enum NodeType {
     Expression,
 };
 
-const int NOT_FOUND = 2147483647;
-
 enum ValueType { Int, Double, Func, Unknown, Error };
-
-
 
 class Node;
 class Global;
@@ -354,7 +350,7 @@ class Node {
             Runtime* runtime2 = runtime->global->spawnRuntime();
             // TODO: set args
             // TODO: parallel execution
-            // x.valueFunc->execute(runtime2);
+            x.valueFunc->execute(runtime2);
             runtime->global->killRuntime(runtime2);
         }
 
@@ -464,9 +460,25 @@ class Node {
             std::cout << '('; 
             if (itype == Literal) std::cout << dataValue;
             if (itype == BinaryOp) { child1->dump(); std::cout << dataChar; child2->dump(); }
+            if (itype == Lookup) { std::cout << dataStr; }
+            if (itype == FuncCallInternal || itype == FuncCall) {
+                std::cout << dataStr << "(";
+                if (child1 != nullptr) child1->dump();
+                if (child2 != nullptr) { std::cout << "< "; child2->dump(); }
+                if (child3 != nullptr) { std::cout << "< "; child3->dump(); }
+                std::cout << ")";
+            }
             std::cout << ')';
         } else {
+            if (itype == Expr) {
+                inner->dump();
+            }
+            if (itype == Assignment) {
+                std::cout << dataStr << " = ";
+                child1->dump();
+            }
             std::cout << '\n';
+            if (next != nullptr) next->dump();
         }
     }
 };
@@ -562,10 +574,12 @@ int main() {
     Global* global = new Global;
     Runtime* runtime = global->getRootRuntime();
 
-    std::cout << "start" << std::endl;
-
+    std::cout << "[SYS] Begin Execution" << std::endl;
+    
     Value result = program->execute(runtime);
+
     std::cout << std::endl;
+    std::cout << "[SYS] End Execution" << std::endl;
     std::cout << std::endl;
     runtime->dumpSt();
 
@@ -576,6 +590,11 @@ int main() {
     }
 
     std::cout << "Tick count: " << runtime->getTicks() << std::endl;
+
+    std::cout << std::endl;
+    std::cout << std::endl;
+    std::cout << "Construction:\n";
+    program->dump();
 
     delete program;
     delete global;
