@@ -49,6 +49,8 @@ enum class OpType {
     CALL, // no arg, calls the Func object on stack
 
     RET, // default is UNKNOWN which corresponds to None
+
+    STOP,
 };
 
 // def my_func(): ...

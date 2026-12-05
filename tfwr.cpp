@@ -87,7 +87,7 @@ class Value {
 
 struct Op {
     OpType type;
-    const char* data;
+    const char* dataStr;
     Value value;
 
     friend std::ostream& operator<<(std::ostream& os, const Op& op) {
@@ -97,7 +97,8 @@ struct Op {
             opcase(MUL) opcase(EQ) opcase(NE) 
             opcase(LT) opcase(LE) opcase(GT) 
             opcase(GE) opcase(JUMP) opcase(JUMP_IF_FALSE) 
-            opcase(CALL_INTERNAL) opcase(CALL) opcase(RET) 
+            opcase(CALL_INTERNAL) opcase(CALL) opcase(RET)
+            opcase(STOP) 
         }
         return os;
     }
@@ -189,7 +190,48 @@ struct CallFrame {
     }
 };
 
+struct StackNode {
+    Value value;
+    StackNode* next;
+};
 
+class Stack {
+    StackNode* head;
+    unsigned long long size = 0;
+
+    public:
+
+    Stack() { head = nullptr; }
+    ~Stack() {
+        while (head != nullptr) {
+            StackNode* temp = head;
+            head = head->next;
+            delete temp;
+        }
+    }
+
+    bool isEmpty() const { return head == nullptr; }
+    void push(Value value) {
+        StackNode* node = new StackNode;
+        node->value = value;
+        node->next = head;
+        head = node;
+        size++;
+    }
+    Value pop() {
+        if (isEmpty()) {
+            std::cout << "Stack popped on empty\n";
+            exit(-1);
+        }
+        Value ret = head->value;
+        StackNode* temp = head;
+        head = head->next;
+        delete temp;
+        size--;
+        return ret;
+    }
+    unsigned long long getSize() { return size; }
+};
 
 
 class Runtime {
@@ -201,8 +243,11 @@ class Runtime {
     unsigned long long ticks = 0;
 
     public:
-    unsigned long long offset = 0;
     Global* global;
+
+    Op* ops;
+    unsigned long long p = 0;
+    Stack stack;
 
     Runtime() {
         callFrame = new CallFrame;
@@ -237,6 +282,56 @@ class Runtime {
 
     void exitFrame() {
         callFrame = callFrame->finish();
+    }
+
+    void step(bool &finished) {
+        while (true) {
+            unsigned long long oldTicks = ticks;
+            Op op = ops[p];
+            std::cout << "[Runtime] Running op #" << p << " with stack size " << stack.getSize() << '\n';
+            switch (op.type) {
+                case OpType::STOP:
+                    finished = true;
+                    return;
+                case OpType::PUSH:
+                    stack.push(op.value);
+                    break;
+                case OpType::POP:
+                    stack.pop();
+                    break;
+                case OpType::ADD: {
+                    Value v1 = stack.pop();
+                    Value v2 = stack.pop();
+                    stack.push(v1.binaryOp('+', v2));
+                    ticks += 100;
+                    break;
+                }
+                case OpType::EQ: {
+                    Value v1 = stack.pop();
+                    Value v2 = stack.pop();
+                    stack.push(v1.binaryOp('=', v2));
+                    break;
+                }
+                case OpType::GET:
+                    stack.push(varLookup(op.dataStr));
+                    break;
+                case OpType::SET:
+                    varAssign(op.dataStr, stack.pop());
+                    break;
+                case OpType::CALL_INTERNAL:
+                    if (strcmp(op.dataStr, "print") == 0) {
+                        std::cout << "[PRINT] " << stack.pop() << std::endl;
+                    }
+                    break;
+            }
+
+            p++;
+
+            if (oldTicks != ticks) {
+                break;
+            }
+
+        }
     }
 };
 
@@ -295,13 +390,19 @@ class Runtime {
 struct RuntimeNode {
     Runtime* runtime;
     RuntimeNode* next;
+    
+    unsigned long long nextTick = 0; // global
+    unsigned long long offset = 0;
 
-    unsigned long long nextTick = 0;
-
-    Node* program;
+    bool finished = false;
 
     void runStep() {
-
+        if (runtime == nullptr) {
+            std::cout << "No runtime in runtimeNode" << std::endl;
+            exit(-1);
+        }
+        runtime->step(finished);
+        nextTick = runtime->getTicks() + offset;
     }
 };
 
@@ -314,7 +415,7 @@ class Global {
 
     unsigned long long ticks = 0;
 
-    Global() {
+    Global(Op* ops) {
         for (int i = 0; i < 32; i++) {
             for (int j = 0; j < 32; j++) {
                 farm[i][j] = Entities::Empty;
@@ -328,6 +429,7 @@ class Global {
 
         Runtime* runtime = new Runtime;
         runtime->global = this;
+        runtime->ops = ops;
         runtimes = new RuntimeNode { runtime, nullptr };
     }
 
@@ -340,18 +442,19 @@ class Global {
         }
     }
 
-    Value run(Node* program) {
+    Value run() {
         while (true) {
-            bool runned = false;
+            // std::cout << "[Global] Running tick " << ticks << '\n';
+            bool running = false;
             RuntimeNode* node = runtimes;
             while (node != nullptr) {
+                if (!node->finished) running = true;
                 if (node->nextTick == ticks) {
                     node->runStep();
-                    runned = true;
                 }
                 node = node->next;
             }
-            if (!runned) break;
+            if (!running) break;
             ticks++;
         }
         return UNKNOWN;
@@ -364,9 +467,9 @@ class Global {
     Runtime* spawnRuntime() {
         Runtime* newRuntime = new Runtime;
         newRuntime->global = this;
-        newRuntime->offset = ticks;
 
         RuntimeNode* temp = new RuntimeNode { newRuntime, nullptr, ticks };
+        temp->offset = ticks;
         // executed immediately, since traversed based on spawn order
         
         RuntimeNode* ptr = runtimes;
@@ -422,8 +525,33 @@ struct OpsNode {
             std::cout << ops[i] << std::endl;
         }
     }
-};
 
+    unsigned long long getLength() {
+        return size + (before == nullptr ? 0 : before->getLength());
+    }
+
+    unsigned long long resolve(Op*& arr) {
+        unsigned long long len = getLength();
+        arr = new Op [len + 1];
+        unsigned long long x = 0;
+        _resolve(arr, x);
+        if (x != len) { std::cout << "Length mismatch with actual\n"; exit(-1); };
+        
+        arr[len] = { OpType::STOP };
+        len++;
+
+        return len;
+    }
+
+    private:
+    void _resolve(Op* arr, unsigned long long &len) {
+        if (before != nullptr) before->_resolve(arr, len);
+        for (unsigned long long i = 0; i < size; i++) {
+            arr[len] = ops[i];
+            len++;
+        }
+    }
+};
 
 
 #define freep(ptr) if (ptr != nullptr) { delete ptr; ptr = nullptr; }
@@ -618,7 +746,7 @@ class Node {
                 }
                 Op* ops = new Op [1];
                 ops[0].type = OpType::CALL_INTERNAL;
-                ops[0].data = dataStr;
+                ops[0].dataStr = dataStr;
                 opsNode->size = 1;
                 opsNode->ops = ops;
                 opsNode->before = before;
@@ -643,7 +771,7 @@ class Node {
                 }
                 Op* ops = new Op [2];
                 ops[0].type = OpType::GET;
-                ops[0].data = dataStr;
+                ops[0].dataStr = dataStr;
                 ops[1].type = OpType::CALL;
                 opsNode->size = 2;
                 opsNode->ops = ops;
@@ -651,7 +779,7 @@ class Node {
             } else if (itype == Lookup) {
                 Op* ops = new Op [1];
                 ops[0].type = OpType::GET;
-                ops[0].data = dataStr;
+                ops[0].dataStr = dataStr;
                 opsNode->size = 1;
                 opsNode->ops = ops;
             }
@@ -661,7 +789,7 @@ class Node {
                 opsNode->before = child1->genOps();
                 Op* ops = new Op [1];
                 ops[0].type = OpType::SET;
-                ops[0].data = dataStr;
+                ops[0].dataStr = dataStr;
                 opsNode->size = 1;
                 opsNode->ops = ops;
             } else if (itype == Expr) {
@@ -816,41 +944,55 @@ int main() {
 
     std::cout << "Calling genOps\n";
     OpsNode* ops = program->genOps();
-    std::cout << "genOps finished, dumping:\n";
-    ops->dump();
-
-    return 0;
-
-    Global* global = new Global;
-    // Runtime* runtime = global->getRootRuntime();
-
-    std::cout << "[SYS] Begin Execution" << std::endl;
-    
-    // Value result = program->execute(runtime);
-    Value result = global->run(program);
-
-    std::cout << std::endl;
-    std::cout << "[SYS] End Execution" << std::endl;
-    std::cout << std::endl;
-    // runtime->dumpSt();
-
-    if (result.type == Error) {
-        std::cout << "\033[1;31mError:\033[m" << std::endl;
-        std::cout << result.valueError << std::endl;
-        return 0;
+    // std::cout << "genOps finished, dumping:\n";
+    // ops->dump();
+    std::cout << "\nResolving ops:\n";
+    Op* arr = nullptr;
+    unsigned long long opsLen = ops->resolve(arr);
+    std::cout << "Total ops len: " << opsLen << std::endl;
+    for (unsigned long long i = 0; i < opsLen; i++) {
+        std::cout << arr[i] << '\n';
     }
 
-    std::cout << "Tick count: " << global->ticks << std::endl;
+    std::cout << "\n\nExecution begin\n";
+    
+    Global* global = new Global(arr);
+    global->run();
 
-    std::cout << std::endl;
-    std::cout << std::endl;
-    std::cout << "Construction:\n";
-    program->dump();
-
-    delete program;
-    delete global;
-
-    std::cout << "Node count after cleanup: " << _Node_count << std::endl;
+    std::cout << "Execution ended, ticks = " << global->ticks << std::endl;
 
     return 0;
+
+    // Global* global = new Global;
+    // // Runtime* runtime = global->getRootRuntime();
+
+    // std::cout << "[SYS] Begin Execution" << std::endl;
+    
+    // // Value result = program->execute(runtime);
+    // Value result = global->run(program);
+
+    // std::cout << std::endl;
+    // std::cout << "[SYS] End Execution" << std::endl;
+    // std::cout << std::endl;
+    // // runtime->dumpSt();
+
+    // if (result.type == Error) {
+    //     std::cout << "\033[1;31mError:\033[m" << std::endl;
+    //     std::cout << result.valueError << std::endl;
+    //     return 0;
+    // }
+
+    // std::cout << "Tick count: " << global->ticks << std::endl;
+
+    // std::cout << std::endl;
+    // std::cout << std::endl;
+    // std::cout << "Construction:\n";
+    // program->dump();
+
+    // delete program;
+    // delete global;
+
+    // std::cout << "Node count after cleanup: " << _Node_count << std::endl;
+
+    // return 0;
 }
