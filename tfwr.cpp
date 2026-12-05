@@ -41,13 +41,13 @@ class Value {
     ValueType type;
     int valueInt;
     double valueDouble;
-    Node* valueFunc; // TODO: free this
+    unsigned long long valueFunc; // addr in instruction list
     const char* valueError;
 
     Value() { type = Unknown; }
     Value(int value) { type = Int; valueInt = value; }
     Value(double value) { type = Double; valueDouble = value; }
-    Value(Node* value) { type = Func; valueFunc = value; }
+    Value(unsigned long long value) { type = Func; valueFunc = value; }
     Value(const char* value) { type = Error; valueError = value; }
 
     ValueType getType() const { return type; }
@@ -90,6 +90,7 @@ class Value {
 struct Op {
     OpType type;
     const char* dataStr = nullptr;
+    unsigned long long dataInt;
     Value value;
 
     friend std::ostream& operator<<(std::ostream& os, const Op& op) {
@@ -98,8 +99,8 @@ struct Op {
             opcase(SET) opcase(ADD) opcase(SUB) 
             opcase(MUL) opcase(EQ) opcase(NE) 
             opcase(LT) opcase(LE) opcase(GT) 
-            opcase(GE) opcase(JUMP) opcase(JUMP_IF_FALSE) 
-            opcase(CALL_INTERNAL) opcase(CALL) opcase(RET)
+            opcase(GE) opcase(JUMP) opcase(JUMP_BY) opcase(JUMP_IF_FALSE) 
+            opcase(PUSH_FUNC_ADDR) opcase(CALL_INTERNAL) opcase(CALL) opcase(RET)
             opcase(START) opcase(STOP) opcase(SECTION_BEGIN) opcase(SECTION_END)
         }
         return os;
@@ -307,11 +308,35 @@ class Runtime {
         while (true) {
             unsigned long long oldTicks = ticks;
             Op op = ops[ip];
+            bool needStep = true;
             std::cout << "[Runtime] Running op #" << ip << " with stack size " << stack.getSize() << '\n';
             switch (op.type) {
                 case OpType::STOP:
                     finished = true;
                     return;
+                case OpType::PUSH_FUNC_ADDR: {
+                    Value val = { ip + 3 };
+                    stack.push(val);
+                    break;
+                }
+                case OpType::RET: {
+                    exitFrame();
+                    needStep = false;
+                    break;
+                }
+                case OpType::CALL: {
+                    // assume Func object in stack
+                    Value val = stack.pop();
+                    unsigned long long addr = val.valueFunc;
+                    enterFrame();
+                    ip = addr;
+                    needStep = false;
+                    break;
+                }
+                case OpType::JUMP_BY:
+                    ip += op.dataInt;
+                    needStep = false;
+                    break;
                 case OpType::PUSH:
                     stack.push(op.value);
                     break;
@@ -344,7 +369,7 @@ class Runtime {
                     break;
             }
 
-            ip++;
+            if (needStep) ip++;
 
             if (oldTicks != ticks) {
                 break;
@@ -562,6 +587,7 @@ struct OpNode {
     // Op* ops;
     Op op;
     OpNode* next;
+    unsigned long long _index = 0;
     // unsigned long long size;
 
     void dump() {
@@ -569,7 +595,7 @@ struct OpNode {
         // for (unsigned long long i = 0; i < size; i++) {
         //     std::cout << ops[i] << std::endl;
         // }
-        std::cout << op << '\n';
+        std::cout << '(' << _index << ") " << op << '\n';
         if (next != nullptr) next->dump();
     }
 
@@ -635,6 +661,7 @@ void ptrAppend(OpNode*& ptr, Op op) {
     OpNode* node = new OpNode;
     node->next = nullptr;
     node->op = op;
+    node->_index = ptr == nullptr ? 0 : (ptr->_index + 1);
     if (ptr == nullptr) { ptr = node; }
     else {
         ptr->next = node;
@@ -742,7 +769,7 @@ class Node {
                     runtime->varAssign("arg1", arg1);
                     runtime->varAssign("arg2", arg2);
                     runtime->varAssign("arg3", arg3);
-                    Value ret = func.valueFunc->execute(runtime);
+                    Value ret = UNKNOWN; // func.valueFunc->execute(runtime);
                     runtime->exitFrame();
                     return ret;
                 }
@@ -831,14 +858,14 @@ class Node {
             } else if (itype == Expr) {
                 inner->genOps(ptr);
             } else if (itype == FuncDef) {
-                // SECTION_BEGIN id
-                // SECTION_END id
-                char buf[32];
-                std::snprintf(buf, sizeof(buf), "%p", static_cast<const void*>(ptr));
-                const char* cstr = buf;
-                ptrAppend(ptr, op(OpType::SECTION_BEGIN, cstr));
+                ptrAppend(ptr, op(OpType::PUSH_FUNC_ADDR));
+                ptrAppend(ptr, op(OpType::SET, dataStr));
+                ptrAppend(ptr, op(OpType::JUMP_BY));
+                OpNode* begin = ptr;
                 inner->genOps(ptr);
-                ptrAppend(ptr, op(OpType::SECTION_END, cstr));
+                ptrAppend(ptr, op(OpType::RET)); // temp
+                unsigned long long dx = begin->getLength();
+                begin->op.dataInt = dx;
             }
             if (next != nullptr) {
                 next->genOps(ptr);
@@ -984,7 +1011,9 @@ int main() {
 
     Node* program = def("my_func", eq(num(67), num(69)));
     program->then(set("x", add(num(123), num(456))))
-    ->then(set("y", eq(num(99), get("x"))));
+    ->then(call("my_func"))
+    ->then(set("y", eq(num(99), get("x"))))
+    ;
 
     std::cout << "Calling genOps\n";
     OpNode* ops = new OpNode;
@@ -998,7 +1027,7 @@ int main() {
     unsigned long long opsLen = ops->resolve(arr);
     std::cout << "Total ops len: " << opsLen << std::endl;
     for (unsigned long long i = 0; i < opsLen; i++) {
-        std::cout << arr[i] << '\n';
+        std::cout << i << ' ' << arr[i] << '\n';
     }
 
     std::cout << "\n\nExecution begin\n";
