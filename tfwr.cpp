@@ -414,6 +414,7 @@ class Global {
     RuntimeNode* runtimes;
 
     unsigned long long ticks = 0;
+    Op* ops;
 
     Global(Op* ops) {
         for (int i = 0; i < 32; i++) {
@@ -427,10 +428,7 @@ class Global {
             }
         }
 
-        Runtime* runtime = new Runtime;
-        runtime->global = this;
-        runtime->ops = ops;
-        runtimes = new RuntimeNode { runtime, nullptr };
+        this->ops = ops;
     }
 
     ~Global() {
@@ -443,43 +441,69 @@ class Global {
     }
 
     Value run() {
-        while (true) {
+        if (runtimes != nullptr) {
+            std::cout << "Global has existing runtimes already\n";
+            exit(-1);
+        }
+        spawnRuntime(0);
+        while (runtimes != nullptr) {
             // std::cout << "[Global] Running tick " << ticks << '\n';
-            bool running = false;
             RuntimeNode* node = runtimes;
             while (node != nullptr) {
-                if (!node->finished) running = true;
                 if (node->nextTick == ticks) {
                     node->runStep();
                 }
                 node = node->next;
             }
-            if (!running) break;
+            bool done = false;
+            while (!done) {
+                done = true;
+                RuntimeNode* node = runtimes;
+                // kill safely, not during traversal
+                while (node != nullptr) {
+                    if (node->finished) {
+                        killRuntime(node->runtime);
+                        done = false;
+                        break;
+                    }
+                    node = node->next;
+                }
+            }
             ticks++;
         }
         return UNKNOWN;
     }
 
-    Runtime* getRootRuntime() {
-        return runtimes->runtime;
-    }
-
-    Runtime* spawnRuntime() {
+    void spawnRuntime(unsigned long long p) {
         Runtime* newRuntime = new Runtime;
         newRuntime->global = this;
+        newRuntime->p = p;
+        newRuntime->ops = ops;
 
-        RuntimeNode* temp = new RuntimeNode { newRuntime, nullptr, ticks };
-        temp->offset = ticks;
+        std::cout << "[SYS] Spawned runtime " << newRuntime << std::endl;
+
+        RuntimeNode* node = new RuntimeNode { newRuntime, nullptr, ticks };
+        node->offset = ticks;
         // executed immediately, since traversed based on spawn order
+
+        if (runtimes == nullptr) {
+            runtimes = node;
+            return;
+        }
         
         RuntimeNode* ptr = runtimes;
         while (ptr->next != nullptr) ptr = ptr->next;
-        ptr->next = temp;
-        std::cout << "[SYS] Spawned runtime " << newRuntime << std::endl;
-        return newRuntime;
+        ptr->next = node;
     }
 
     void killRuntime(Runtime* runtime) {
+        if (runtime == runtimes->runtime) {
+            std::cout << "[SYS] Killed runtime " << runtime << std::endl;
+            delete runtime;
+            delete runtimes;
+            runtimes = nullptr;
+            return;
+        }
         RuntimeNode* ptr = runtimes;
         // assume not root
         while (ptr->next != nullptr) {
@@ -571,31 +595,31 @@ class Node {
     Value funcCallInternal(Runtime* runtime) {
         // assume self is funcCall
 
-        if (strcmp(dataStr, "get_entity_type") == 0) {
-            runtime->charge(1);
-            return Value { static_cast<int>(runtime->func_get_entity_type()) };
-        }
+        // if (strcmp(dataStr, "get_entity_type") == 0) {
+        //     runtime->charge(1);
+        //     return Value { static_cast<int>(runtime->func_get_entity_type()) };
+        // }
         
-        else if (strcmp(dataStr, "print") == 0) { // temp
-            EXPECT(child1);
-            Value x = child1->execute(runtime); CHECK(x);
-            std::cout << x << std::endl;
-        }
-        else if (strcmp(dataStr, "sleep") == 0) {
-            EXPECT(child1);
-            Value x = child1->execute(runtime); CHECK(x);
-            runtime->charge(x.valueInt);
-            // runtime->charge()
-        }
-        else if (strcmp(dataStr, "spawn_drone") == 0) {
-            EXPECT(child1);
-            Value x = child1->execute(runtime); CHECK(x); CHECK_TYPE(x, Func);
-            Runtime* runtime2 = runtime->global->spawnRuntime();
-            // TODO: set args
-            // TODO: parallel execution
-            x.valueFunc->execute(runtime2);
-            runtime->global->killRuntime(runtime2);
-        }
+        // else if (strcmp(dataStr, "print") == 0) { // temp
+        //     EXPECT(child1);
+        //     Value x = child1->execute(runtime); CHECK(x);
+        //     std::cout << x << std::endl;
+        // }
+        // else if (strcmp(dataStr, "sleep") == 0) {
+        //     EXPECT(child1);
+        //     Value x = child1->execute(runtime); CHECK(x);
+        //     runtime->charge(x.valueInt);
+        //     // runtime->charge()
+        // }
+        // else if (strcmp(dataStr, "spawn_drone") == 0) {
+        //     EXPECT(child1);
+        //     Value x = child1->execute(runtime); CHECK(x); CHECK_TYPE(x, Func);
+        //     Runtime* runtime2 = runtime->global->spawnRuntime();
+        //     // TODO: set args
+        //     // TODO: parallel execution
+        //     x.valueFunc->execute(runtime2);
+        //     runtime->global->killRuntime(runtime2);
+        // }
 
         return UNKNOWN;
     }
