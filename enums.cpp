@@ -50,7 +50,12 @@ enum class OpType {
 
     RET, // default is UNKNOWN which corresponds to None
 
+    START,
     STOP,
+
+    // below are compile-time markers, should not exist in runtime
+    SECTION_BEGIN,
+    SECTION_END,
 };
 
 // def my_func(): ...

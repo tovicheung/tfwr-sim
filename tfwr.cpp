@@ -12,6 +12,8 @@ enum InstructionType {
     FuncCallInternal,
     FuncCall,
 
+    FuncDef,
+
     Expr,
 };
 
@@ -83,11 +85,11 @@ class Value {
 
 
 
-#define opcase(name) case OpType::name: os << #name; break;
+#define opcase(name) case OpType::name: os << #name; if (op.dataStr != nullptr) os << ' ' << op.dataStr; break;
 
 struct Op {
     OpType type;
-    const char* dataStr;
+    const char* dataStr = nullptr;
     Value value;
 
     friend std::ostream& operator<<(std::ostream& os, const Op& op) {
@@ -98,7 +100,7 @@ struct Op {
             opcase(LT) opcase(LE) opcase(GT) 
             opcase(GE) opcase(JUMP) opcase(JUMP_IF_FALSE) 
             opcase(CALL_INTERNAL) opcase(CALL) opcase(RET)
-            opcase(STOP) 
+            opcase(START) opcase(STOP) opcase(SECTION_BEGIN) opcase(SECTION_END)
         }
         return os;
     }
@@ -152,6 +154,9 @@ struct STNode {
 struct CallFrame {
     STNode* symbolTable;
     CallFrame* parent = nullptr;
+
+    unsigned long long returnIp = -1;
+    unsigned long long stackSize = 0; // original stack size before jump
 
     CallFrame() {
         symbolTable = new STNode { "@root", 0, nullptr };
@@ -231,6 +236,16 @@ class Stack {
         return ret;
     }
     unsigned long long getSize() { return size; }
+
+    void trim(unsigned long long size) {
+        if (size > getSize()) {
+            std::cout << "Stack::trim given size is larger than current size" << std::endl;
+            exit(-1);
+        }
+        while (getSize() > size) {
+            pop();
+        }
+    }
 };
 
 
@@ -246,7 +261,7 @@ class Runtime {
     Global* global;
 
     Op* ops;
-    unsigned long long p = 0;
+    unsigned long long ip = 0;
     Stack stack;
 
     Runtime() {
@@ -278,17 +293,21 @@ class Runtime {
 
     void enterFrame() {
         callFrame = callFrame->spawn();
+        callFrame->returnIp = ip + 1;
+        callFrame->stackSize = stack.getSize();
     }
 
     void exitFrame() {
+        ip = callFrame->returnIp;
+        stack.trim(callFrame->stackSize);
         callFrame = callFrame->finish();
     }
 
     void step(bool &finished) {
         while (true) {
             unsigned long long oldTicks = ticks;
-            Op op = ops[p];
-            std::cout << "[Runtime] Running op #" << p << " with stack size " << stack.getSize() << '\n';
+            Op op = ops[ip];
+            std::cout << "[Runtime] Running op #" << ip << " with stack size " << stack.getSize() << '\n';
             switch (op.type) {
                 case OpType::STOP:
                     finished = true;
@@ -325,7 +344,7 @@ class Runtime {
                     break;
             }
 
-            p++;
+            ip++;
 
             if (oldTicks != ticks) {
                 break;
@@ -477,7 +496,7 @@ class Global {
     void spawnRuntime(unsigned long long p) {
         Runtime* newRuntime = new Runtime;
         newRuntime->global = this;
-        newRuntime->p = p;
+        newRuntime->ip = p;
         newRuntime->ops = ops;
 
         std::cout << "[SYS] Spawned runtime " << newRuntime << std::endl;
@@ -538,20 +557,25 @@ Entities Runtime::func_get_entity_type() {
 
 struct Op;
 
-struct OpsNode {
-    OpsNode* before;
-    Op* ops;
-    unsigned long long size;
+struct OpNode {
+    // OpsNode* before;
+    // Op* ops;
+    Op op;
+    OpNode* next;
+    // unsigned long long size;
 
     void dump() {
-        if (before != nullptr) before->dump();
-        for (unsigned long long i = 0; i < size; i++) {
-            std::cout << ops[i] << std::endl;
-        }
+        // if (before != nullptr) before->dump();
+        // for (unsigned long long i = 0; i < size; i++) {
+        //     std::cout << ops[i] << std::endl;
+        // }
+        std::cout << op << '\n';
+        if (next != nullptr) next->dump();
     }
 
     unsigned long long getLength() {
-        return size + (before == nullptr ? 0 : before->getLength());
+        // return size + (before == nullptr ? 0 : before->getLength());
+        return 1 + (next == nullptr ? 0 : next->getLength());
     }
 
     unsigned long long resolve(Op*& arr) {
@@ -569,11 +593,14 @@ struct OpsNode {
 
     private:
     void _resolve(Op* arr, unsigned long long &len) {
-        if (before != nullptr) before->_resolve(arr, len);
-        for (unsigned long long i = 0; i < size; i++) {
-            arr[len] = ops[i];
-            len++;
-        }
+        // if (before != nullptr) before->_resolve(arr, len);
+        // for (unsigned long long i = 0; i < size; i++) {
+        //     arr[len] = ops[i];
+        //     len++;
+        // }
+        arr[len] = op;
+        len++;
+        if (next != nullptr) next->_resolve(arr, len);
     }
 };
 
@@ -588,6 +615,32 @@ int _Node_count = 0;
 
 #define EXPECTa(child) if (child == nullptr) { std::cout << "Expected " #child " to not be nullptr" << std::endl; std::exit(-1); }
 
+inline Op op(OpType type) {
+    return { type };
+}
+
+inline Op op(OpType type, const char* dataStr) {
+    Op op = { type };
+    op.dataStr = dataStr;
+    return op;
+}
+
+inline Op op(OpType type, Value value) {
+    Op op = { type };
+    op.value = value;
+    return op;
+}
+
+void ptrAppend(OpNode*& ptr, Op op) {
+    OpNode* node = new OpNode;
+    node->next = nullptr;
+    node->op = op;
+    if (ptr == nullptr) { ptr = node; }
+    else {
+        ptr->next = node;
+        ptr = ptr->next;
+    }
+}
 
 class Node {
     private:
@@ -722,114 +775,75 @@ class Node {
         return next;
     }
 
-    OpsNode* genOps() {
-        OpsNode* opsNode = new OpsNode;
-        opsNode->before = nullptr;
+    void genOps(OpNode*& ptr) {
+        // ptr should be last node / nullptr
         
         if (type == Expression) {
             if (itype == Literal) {
-                Op* ops = new Op [1];
-                ops[0].type = OpType::PUSH;
-                ops[0].value = dataValue;
-                opsNode->size = 1;
-                opsNode->ops = ops;
+                ptrAppend(ptr, op(OpType::PUSH, dataValue));
             } else if (itype == BinaryOp) {
                 EXPECTa(child1) EXPECTa(child2)
-                OpsNode* c1 = child1->genOps();
-                OpsNode* c2 = child2->genOps();
-                c2->before = c1;
+                child1->genOps(ptr);
+                child2->genOps(ptr);
                 Op* ops = new Op [1];
-                if (dataChar == '+') ops[0].type = OpType::ADD;
-                else if (dataChar == '-') ops[0].type = OpType::SUB;
-                else if (dataChar == '*') ops[0].type = OpType::MUL;
-                else if (dataChar == '=') ops[0].type = OpType::EQ;
+                OpType type;
+                if (dataChar == '+') type = OpType::ADD;
+                else if (dataChar == '-') type = OpType::SUB;
+                else if (dataChar == '*') type = OpType::MUL;
+                else if (dataChar == '=') type = OpType::EQ;
                 else {
                     std::cout << "Unknown dataChar " << dataChar << std::endl;
                     std::exit(-1);
                 }
-                opsNode->size = 1;
-                opsNode->ops = ops;
-                opsNode->before = c2;
-            } else if (itype == FuncCallInternal) {
-                OpsNode* before = nullptr;
+                ptrAppend(ptr, op(type));
+            } else if (itype == FuncCallInternal) {\
                 if (child1 != nullptr) {
-                    OpsNode* c1 = child1->genOps();
-                    if (child2 == nullptr) {
-                        before = c1;
-                    } else {
-                        OpsNode* c2 = child2->genOps();
-                        c2->before = c1;
-                        if (child3 == nullptr) {
-                            before = c2;
-                        } else {
-                            OpsNode* c3 = child3->genOps();
-                            c3->before = c2;
-                            before = c3;
+                    child1->genOps(ptr);
+                    if (child2 != nullptr) {
+                        child2->genOps(ptr);
+                        if (child3 != nullptr) {
+                            child3->genOps(ptr);
                         }
                     }
                 }
-                Op* ops = new Op [1];
-                ops[0].type = OpType::CALL_INTERNAL;
-                ops[0].dataStr = dataStr;
-                opsNode->size = 1;
-                opsNode->ops = ops;
-                opsNode->before = before;
+                ptrAppend(ptr, op(OpType::CALL_INTERNAL, dataStr));
                 
             } else if (itype == FuncCall) {
-                OpsNode* before = nullptr;
                 if (child1 != nullptr) {
-                    OpsNode* c1 = child1->genOps();
-                    if (child2 == nullptr) {
-                        before = c1;
-                    } else {
-                        OpsNode* c2 = child2->genOps();
-                        c2->before = c1;
-                        if (child3 == nullptr) {
-                            before = c2;
-                        } else {
-                            OpsNode* c3 = child3->genOps();
-                            c3->before = c2;
-                            before = c3;
+                    child1->genOps(ptr);
+                    if (child2 != nullptr) {
+                        child2->genOps(ptr);
+                        if (child3 != nullptr) {
+                            child3->genOps(ptr);
                         }
                     }
                 }
-                Op* ops = new Op [2];
-                ops[0].type = OpType::GET;
-                ops[0].dataStr = dataStr;
-                ops[1].type = OpType::CALL;
-                opsNode->size = 2;
-                opsNode->ops = ops;
-                opsNode->before = before;
+                ptrAppend(ptr, op(OpType::GET, dataStr));
+                ptrAppend(ptr, op(OpType::CALL));
             } else if (itype == Lookup) {
-                Op* ops = new Op [1];
-                ops[0].type = OpType::GET;
-                ops[0].dataStr = dataStr;
-                opsNode->size = 1;
-                opsNode->ops = ops;
+                ptrAppend(ptr, op(OpType::GET, dataStr));
             }
         } else {
             if (itype == Assignment) {
                 EXPECTa(child1);
-                opsNode->before = child1->genOps();
-                Op* ops = new Op [1];
-                ops[0].type = OpType::SET;
-                ops[0].dataStr = dataStr;
-                opsNode->size = 1;
-                opsNode->ops = ops;
+                child1->genOps(ptr);
+                ptrAppend(ptr, op(OpType::SET, dataStr));
             } else if (itype == Expr) {
-                opsNode->size = 0;
-                opsNode->ops = nullptr;
-                opsNode->before = inner->genOps();
+                inner->genOps(ptr);
+            } else if (itype == FuncDef) {
+                // SECTION_BEGIN id
+                // SECTION_END id
+                char buf[32];
+                std::snprintf(buf, sizeof(buf), "%p", static_cast<const void*>(ptr));
+                const char* cstr = buf;
+                ptrAppend(ptr, op(OpType::SECTION_BEGIN, cstr));
+                inner->genOps(ptr);
+                ptrAppend(ptr, op(OpType::SECTION_END, cstr));
             }
             if (next != nullptr) {
-                OpsNode* nextOps = next->genOps();
-                OpsNode* ptr = nextOps;
-                while (ptr->before != nullptr) ptr = ptr->before;
-                ptr->before = opsNode;
-                return nextOps;
+                next->genOps(ptr);
             }
         }
-        return opsNode;
     }
 
     void dump() {
@@ -929,8 +943,13 @@ Node* call(const char* name, Node* arg1 = nullptr, Node* arg2 = nullptr, Node* a
 }
 
 Node* def(const char* name, Node* inner) {
-    Value func = Value { inner };
-    return set(name, val(func));
+    // Value func = Value { inner };
+    // return set(name, val(func));
+
+    Node* node = new Node { Instruction, FuncDef };
+    node->dataStr = name;
+    node->inner = inner;
+    return node;
 }
 
 Node* stmt(Node* inner) {
@@ -963,11 +982,15 @@ int main() {
     //     ->then(call_internal("print", num(4)));
     // ;
 
-    Node* program = set("x", add(num(123), num(456)));
-    program->then(set("y", eq(num(99), get("x"))));
+    Node* program = def("my_func", eq(num(67), num(69)));
+    program->then(set("x", add(num(123), num(456))))
+    ->then(set("y", eq(num(99), get("x"))));
 
     std::cout << "Calling genOps\n";
-    OpsNode* ops = program->genOps();
+    OpNode* ops = new OpNode;
+    ops->op = op(OpType::START);
+    OpNode* ptr = ops; // moving reference
+    program->genOps(ptr);
     // std::cout << "genOps finished, dumping:\n";
     // ops->dump();
     std::cout << "\nResolving ops:\n";
