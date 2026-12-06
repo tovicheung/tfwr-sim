@@ -187,11 +187,14 @@ class Runtime {
         std::cout << "Symbol Table:\n";
         callFrame->symbolTable->dump();
     }
+    
+    void spawnRuntime(unsigned long long ip);
 
     Entities func_get_entity_type();
     Grounds func_get_ground_type();
     void func_set_entity_type(Entities);
     void func_set_ground_type(Grounds);
+    void func_move(int dx, int dy);
 
     void enterFrame(unsigned long long stackSize = static_cast<unsigned long long>(-1)) {
         callFrame = callFrame->spawn();
@@ -300,6 +303,23 @@ class Runtime {
                         else func_set_ground_type(Grounds::Grassland);
                         func_set_entity_type(Entities::Empty);
                     }
+                    else if (strcmp(op.dataStr, "move") == 0) {
+                        Value v = stack.pop();
+                        if (v.type != ValueType::Direction) {
+                            std::cout << "move() expected a direction" << std::endl;
+                        }
+                        Direction d = v.valueDirection;
+                        func_move(
+                            (d == Direction::East ? 1 : (d == Direction::West ? -1 : 0)),
+                            (d == Direction::North ? 1 : (d == Direction::South ? -1 : 0))
+                        );
+                    }
+                    else if (strcmp(op.dataStr, "get_pos_x") == 0) {
+                        stack.push(Value(posX));
+                    }
+                    else if (strcmp(op.dataStr, "get_pos_y") == 0) {
+                        stack.push(Value(posY));
+                    }
                     else {
                         std::cout << "Unknown internal called: " << op.dataStr << std::endl;
                         exit(-1);
@@ -315,8 +335,6 @@ class Runtime {
 
         }
     }
-
-    void spawnRuntime(unsigned long long ip);
 };
 
 
@@ -339,11 +357,14 @@ struct RuntimeNode {
     }
 };
 
+const int MAX_WORLD_SIZE = 32;
+
 class Global {
     public:
-    Entities farm[32][32];
-    Grounds ground[32][32];
+    Entities farm[MAX_WORLD_SIZE][MAX_WORLD_SIZE];
+    Grounds ground[MAX_WORLD_SIZE][MAX_WORLD_SIZE];
     unsigned long long items[NUM_ITEMS];
+    int worldSize = MAX_WORLD_SIZE;
 
     RuntimeNode* runtimes;
 
@@ -478,6 +499,11 @@ void Runtime::func_set_ground_type(Grounds g) {
 
 void Runtime::spawnRuntime(unsigned long long ip) {
     global->spawnRuntime(ip);
+}
+
+void Runtime::func_move(int dx, int dy) {
+    posX = (posX + dx + global->worldSize) % global->worldSize;
+    posY = (posY + dy + global->worldSize) % global->worldSize;
 }
 
 
@@ -856,6 +882,14 @@ int main() {
         ->then(stmt(call_internal("till")))
         ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
         ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
+        ->then(stmt(call_internal("move", val(Value(Direction::East)))))
+        ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
+        ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
+        ->then(stmt(call_internal("move", val(Value(Direction::West)))))
+        ->then(stmt(call_internal("move", val(Value(Direction::West)))))
+        ->then(stmt(call_internal("move", val(Value(Direction::East)))))
+        ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
+        ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
     ;
 
     std::cout << "Calling genOps\n";
@@ -864,7 +898,7 @@ int main() {
     OpNode* ptr = ops; // moving reference
     program->genOps(ptr);
     
-    
+
     std::cout << "\nResolving ops:\n";
     Op* arr = nullptr;
     unsigned long long opsLen = ops->resolve(arr);

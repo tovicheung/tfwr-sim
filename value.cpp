@@ -1,7 +1,7 @@
 #include <iostream>
 #include "enums.cpp"
 
-enum class ValueType { Int, Double, Func, Unknown, None, Entities, Grounds };
+enum class ValueType { Int, Double, Func, Unknown, None, Entities, Grounds, Direction };
 
 #define UNKNOWN Value { }
 
@@ -17,6 +17,7 @@ class Value {
     unsigned long long valueFunc; // addr in instruction list
     Entities valueEntities;
     Grounds valueGrounds;
+    Direction valueDirection;
 
     Value() { type = ValueType::Unknown; }
     Value(int value) { type = ValueType::Int; valueInt = value; }
@@ -24,6 +25,7 @@ class Value {
     Value(unsigned long long value) { type = ValueType::Func; valueFunc = value; }
     Value(Entities value) { type = ValueType::Entities; valueEntities = value; }
     Value(Grounds value) { type = ValueType::Grounds; valueGrounds = value; }
+    Value(Direction value) { type = ValueType::Direction; valueDirection = value; }
 
     ValueType getType() const { return type; }
 
@@ -57,6 +59,9 @@ class Value {
                 break;
             case ValueType::Grounds:
                 os << reprGrounds(value.valueGrounds);
+                break;
+            case ValueType::Direction:
+                os << reprDirection(value.valueDirection);
                 break;
         }
         return os;

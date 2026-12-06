@@ -60,6 +60,21 @@ const char* reprGrounds(Grounds g) {
     exit(-1);
 }
 
+
+enum class Direction { North, East, South, West };
+
+const char* reprDirection(Direction d) {
+    if (d == Direction::North) return "North";
+    if (d == Direction::East) return "East";
+    if (d == Direction::South) return "South";
+    if (d == Direction::West) return "West";
+    std::cout << "reprDirection: unknown direction" << std::endl;
+    exit(-1);
+
+}
+
+
+
 enum class Items {
     Bone,
     Cactus,
