@@ -1,5 +1,3 @@
-
-
 enum class Entities {
     Empty,
     Apple,
@@ -32,7 +30,35 @@ int idEntities(Entities e) {
     exit(-1);
 }
 
+
+const char* reprEntities(Entities e) {
+    if (e == Entities::Empty) return "Entities.Empty";
+    if (e == Entities::Apple) return "Entities.Apple";
+    if (e == Entities::Bush) return "Entities.Bush";
+    if (e == Entities::Cactus) return "Entities.Cactus";
+    if (e == Entities::Carrots) return "Entities.Carrots";
+    if (e == Entities::Dead_Pumpkin) return "Entities.Dead_Pumpkin";
+    if (e == Entities::Dinosaur) return "Entities.Dinosaur";
+    if (e == Entities::Grass) return "Entities.Grass";
+    if (e == Entities::Hedge) return "Entities.Hedge";
+    if (e == Entities::Pumpkins) return "Entities.Pumpkins";
+    if (e == Entities::Sunflowers) return "Entities.Sunflowers";
+    if (e == Entities::Treasure) return "Entities.Treasure";
+    std::cout << "reprEntities: unknown entity" << std::endl;
+    exit(-1);
+}
+
+
+
+
 enum class Grounds { Grassland, Soil };
+
+const char* reprGrounds(Grounds g) {
+    if (g == Grounds::Grassland) return "Grounds.Grassland";
+    if (g == Grounds::Soil) return "Grounds.Soil";
+    std::cout << "reprGrounds: unknown ground" << std::endl;
+    exit(-1);
+}
 
 enum class Items {
     Bone,
@@ -46,6 +72,22 @@ enum class Items {
     Water,
     Weird_Substance,
     Wood,
+};
+
+const int NUM_ITEMS = 11;
+
+const Items items[NUM_ITEMS] = {
+    Items::Bone,
+    Items::Cactus,
+    Items::Carrot,
+    Items::Fertilizer,
+    Items::Gold,
+    Items::Hay,
+    Items::Power,
+    Items::Pumpkin,
+    Items::Water,
+    Items::Weird_Substance,
+    Items::Wood,
 };
 
 

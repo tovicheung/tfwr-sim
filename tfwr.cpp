@@ -1,8 +1,10 @@
 #include <iostream>
 #include <cstring>
-#include "enums.cpp"
+// #include "enums.cpp"
+#include "value.cpp"
 
 
+bool CONFIG_VERBOSE = true;
 
 enum InstructionType {
     Literal,
@@ -22,69 +24,7 @@ enum NodeType {
     Expression,
 };
 
-enum ValueType { Int, Double, Func, Unknown, None };
 
-class Node;
-class Global;
-
-
-
-
-#define UNKNOWN Value { }
-
-#define _inner(x) value ## x
-#define _binaryNatural(_opchar, _op, thisType, otherType) if (op == (#_opchar[0]) && type == thisType && other.type == otherType) { return Value { _inner(thisType) _op other._inner(otherType) }; }
-#define _binaryBinary(opchar, op, type1, type2) _binaryNatural(opchar, op, type1, type1) _binaryNatural(opchar, op, type1, type2) _binaryNatural(opchar, op, type2, type1) _binaryNatural(opchar, op, type2, type2)
-
-class Value {
-    public:
-    ValueType type;
-    int valueInt;
-    double valueDouble;
-    unsigned long long valueFunc; // addr in instruction list
-
-    Value() { type = Unknown; }
-    Value(int value) { type = Int; valueInt = value; }
-    Value(double value) { type = Double; valueDouble = value; }
-    Value(unsigned long long value) { type = Func; valueFunc = value; }
-
-    ValueType getType() const { return type; }
-
-    Value binaryOp(char op, Value other) {
-        _binaryBinary(+, +, Int, Double)
-        _binaryBinary(-, -, Int, Double)
-        _binaryBinary(*, *, Int, Double)
-        _binaryBinary(=, ==, Int, Double)
-        return UNKNOWN;
-    }
-
-    friend std::ostream& operator<<(std::ostream& os, const Value& value) {
-        switch (value.type) {
-            case Int:
-                os << value.valueInt;
-                break;
-            case Double:
-                os << value.valueDouble;
-                break;
-            case Func:
-                os << "<Func>";
-                break;
-            case Unknown:
-                os << "<Unknown>";
-                break;
-            case None:
-                os << "<None>";
-                break;
-        }
-        return os;
-    }
-
-    static Value none() {
-        Value v = UNKNOWN;
-        v.type = None;
-        return v;
-    }
-};
 
 
 
@@ -178,7 +118,7 @@ struct CallFrame {
         CallFrame* p = this;
         while (p != nullptr) {
             Value found = p->symbolTable->get(name);
-            if (found.type != Unknown) {
+            if (found.type != ValueType::Unknown) {
                 return found;
             }
             p = p->parent;
@@ -203,58 +143,7 @@ struct CallFrame {
     }
 };
 
-struct StackNode {
-    Value value;
-    StackNode* next;
-};
-
-class Stack {
-    StackNode* head;
-    unsigned long long size = 0;
-
-    public:
-
-    Stack() { head = nullptr; }
-    ~Stack() {
-        while (head != nullptr) {
-            StackNode* temp = head;
-            head = head->next;
-            delete temp;
-        }
-    }
-
-    bool isEmpty() const { return head == nullptr; }
-    void push(Value value) {
-        StackNode* node = new StackNode;
-        node->value = value;
-        node->next = head;
-        head = node;
-        size++;
-    }
-    Value pop() {
-        if (isEmpty()) {
-            std::cout << "Stack popped on empty\n";
-            exit(-1);
-        }
-        Value ret = head->value;
-        StackNode* temp = head;
-        head = head->next;
-        delete temp;
-        size--;
-        return ret;
-    }
-    unsigned long long getSize() { return size; }
-
-    void trim(unsigned long long size) {
-        if (size > getSize()) {
-            std::cout << "Stack::trim given size is larger than current size" << std::endl;
-            exit(-1);
-        }
-        while (getSize() > size) {
-            pop();
-        }
-    }
-};
+class Global;
 
 
 class Runtime {
@@ -280,7 +169,9 @@ class Runtime {
         delete callFrame;
     }
 
-    void charge(unsigned long long ticksToAdd);
+    void charge(unsigned long long ticksToAdd) {
+        ticks += ticksToAdd;
+    }
 
     Value varLookup(const char* name) {
         return callFrame->get(name);
@@ -298,6 +189,9 @@ class Runtime {
     }
 
     Entities func_get_entity_type();
+    Grounds func_get_ground_type();
+    void func_set_entity_type(Entities);
+    void func_set_ground_type(Grounds);
 
     void enterFrame(unsigned long long stackSize = static_cast<unsigned long long>(-1)) {
         callFrame = callFrame->spawn();
@@ -316,7 +210,7 @@ class Runtime {
             unsigned long long oldTicks = ticks;
             Op op = ops[ip];
             bool needStep = true;
-            std::cout << "[Runtime " << this << "](" << ticks <<") Running op #" << ip << " (stack size " << stack.getSize() << ")\n";
+            if (CONFIG_VERBOSE) std::cout << "[Runtime " << this << "](" << ticks <<") Running op #" << ip << " (stack size " << stack.getSize() << ")\n";
             switch (op.type) {
                 case OpType::STOP:
                     finished = true;
@@ -360,7 +254,6 @@ class Runtime {
                     Value v1 = stack.pop();
                     Value v2 = stack.pop();
                     stack.push(v1.binaryOp('+', v2));
-                    ticks += 100;
                     break;
                 }
                 case OpType::EQ: {
@@ -384,7 +277,7 @@ class Runtime {
                         // no args for now
                         Value func = stack.pop();
                         spawnRuntime(func.valueFunc);
-                        ticks += 200;
+                        charge(200);
                     }
                     else if (strcmp(op.dataStr, "sleep") == 0) {
                         Value dur = stack.pop();
@@ -392,9 +285,20 @@ class Runtime {
                     }
                     else if (strcmp(op.dataStr, "get_entity_type") == 0) {
                         Entities e = func_get_entity_type();
-                        int eid = idEntities(e);
-                        if (eid == idEntities(Entities::Empty)) stack.push(Value::none());
-                        else stack.push(Value(eid));
+                        if (e == Entities::Empty) stack.push(Value::none());
+                        else stack.push(Value(e));
+                        charge(1);
+                    }
+                    else if (strcmp(op.dataStr, "get_ground_type") == 0) {
+                        Grounds g = func_get_ground_type();
+                        stack.push(g);
+                        charge(1);
+                    }
+                    else if (strcmp(op.dataStr, "till") == 0) {
+                        Grounds g = func_get_ground_type();
+                        if (g == Grounds::Grassland) func_set_ground_type(Grounds::Soil);
+                        else func_set_ground_type(Grounds::Grassland);
+                        func_set_entity_type(Entities::Empty);
                     }
                     else {
                         std::cout << "Unknown internal called: " << op.dataStr << std::endl;
@@ -439,6 +343,7 @@ class Global {
     public:
     Entities farm[32][32];
     Grounds ground[32][32];
+    unsigned long long items[NUM_ITEMS];
 
     RuntimeNode* runtimes;
 
@@ -455,6 +360,10 @@ class Global {
             for (int j = 0; j < 32; j++) {
                 ground[i][j] = Grounds::Grassland;
             }
+        }
+
+        for (int i = 0; i < NUM_ITEMS; i++) {
+            items[i] = 100;
         }
 
         this->ops = ops;
@@ -549,20 +458,22 @@ class Global {
         }
         std::cout << "[ERROR] Attempt to kill runtime that is not registered" << std::endl;
     }
-
-    void charge(unsigned long long ticksToAdd) {
-        // TODO: parallel
-        ticks += ticksToAdd;
-    }
 };
-
-void Runtime::charge(unsigned long long ticksToAdd) {
-    ticks += ticksToAdd;
-    global->charge(ticksToAdd);
-}
 
 Entities Runtime::func_get_entity_type() {
     return global->farm[posY][posX];
+}
+
+Grounds Runtime::func_get_ground_type() {
+    return global->ground[posY][posX];
+}
+
+void Runtime::func_set_entity_type(Entities e) {
+    global->farm[posY][posX] = e;
+}
+
+void Runtime::func_set_ground_type(Grounds g) {
+    global->ground[posY][posX] = g;
 }
 
 void Runtime::spawnRuntime(unsigned long long ip) {
@@ -921,27 +832,30 @@ Node* stmt(Node* inner) {
 }
 
 int main() {
-    // const char* argNames[1] = { "myarg" };
-    // Node* program = def("my_func", 1, argNames, call_internal("print", get("myarg")));
-    // program->then(set("x", add(num(123), num(456))))
-    // ->then(call("my_func", num(2026)))
-    // ->then(set("y", eq(num(99), get("x"))))
-    // ;
-    Node* func = stmt(call_internal("print", num(2)));
-    func->then(stmt(call_internal("sleep", num(400))))
-    ->then(stmt(call_internal("print", num(4))))
-    ->then(stmt(call_internal("sleep", num(400))))
-    ->then(stmt(call_internal("print", num(6))));
+    // Node* func = stmt(call_internal("print", num(2)));
+    // func->then(stmt(call_internal("sleep", num(400))))
+    // ->then(stmt(call_internal("print", num(4))))
+    // ->then(stmt(call_internal("sleep", num(400))))
+    // ->then(stmt(call_internal("print", num(6))));
 
-    Node* program = def("my_func", 0, {}, func);
+    // Node* program = def("my_func", 0, {}, func);
+    // program
+    // ->then(stmt(call_internal("print", num(0))))
+    // ->then(stmt(call_internal("print", num(1))))
+    // ->then(stmt(call_internal("spawn_drone", get("my_func"))))
+    // ->then(stmt(call_internal("print", num(3))))
+    // ->then(stmt(call_internal("sleep", num(400))))
+    // ->then(stmt(call_internal("print", num(5))))
+    // ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
+    // ;
+
+    Node* program = stmt(call_internal("print", num(0)));
     program
-    ->then(stmt(call_internal("print", num(0))))
-    ->then(stmt(call_internal("print", num(1))))
-    ->then(stmt(call_internal("spawn_drone", get("my_func"))))
-    ->then(stmt(call_internal("print", num(3))))
-    ->then(stmt(call_internal("sleep", num(400))))
-    ->then(stmt(call_internal("print", num(5))))
-    ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
+        ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
+        ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
+        ->then(stmt(call_internal("till")))
+        ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
+        ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
     ;
 
     std::cout << "Calling genOps\n";
@@ -949,8 +863,8 @@ int main() {
     ops->op = op(OpType::START);
     OpNode* ptr = ops; // moving reference
     program->genOps(ptr);
-    // std::cout << "genOps finished, dumping:\n";
-    // ops->dump();
+    
+    
     std::cout << "\nResolving ops:\n";
     Op* arr = nullptr;
     unsigned long long opsLen = ops->resolve(arr);
@@ -959,6 +873,7 @@ int main() {
         std::cout << i << ' ' << arr[i] << '\n';
     }
 
+    CONFIG_VERBOSE = false;
     std::cout << "\n\nExecution begin\n";
     
     Global* global = new Global(arr);
