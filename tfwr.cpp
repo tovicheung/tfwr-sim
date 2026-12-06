@@ -309,7 +309,7 @@ class Runtime {
             unsigned long long oldTicks = ticks;
             Op op = ops[ip];
             bool needStep = true;
-            std::cout << "[Runtime " << this << "] Running op #" << ip << " with stack size " << stack.getSize() << '\n';
+            std::cout << "[Runtime " << this << "](" << ticks <<") Running op #" << ip << " with stack size " << stack.getSize() << '\n';
             switch (op.type) {
                 case OpType::STOP:
                     finished = true;
@@ -321,6 +321,10 @@ class Runtime {
                 }
                 case OpType::RET: {
                     exitFrame();
+                    if (callFrame == nullptr) {
+                        finished = true;
+                        return;
+                    }
                     needStep = false;
                     break;
                 }
@@ -365,11 +369,19 @@ class Runtime {
                     varAssign(op.dataStr, stack.pop());
                     break;
                 case OpType::CALL_INTERNAL:
-                    // ASSUME all args popped
-                    // unsigned long long argc = op.dataInt;
-                    // Value arg1 = stack.pop();
+                    // ASSUME all args willl be popped
                     if (strcmp(op.dataStr, "print") == 0) {
                         std::cout << "[PRINT] " << stack.pop() << std::endl;
+                    }
+                    if (strcmp(op.dataStr, "spawn_drone") == 0) {
+                        // no args for now
+                        Value func = stack.pop();
+                        spawnRuntime(func.valueFunc);
+                        ticks += 500;
+                    }
+                    if (strcmp(op.dataStr, "sleep") == 0) {
+                        Value dur = stack.pop();
+                        ticks += dur.valueInt;
                     }
                     break;
             }
@@ -382,6 +394,8 @@ class Runtime {
 
         }
     }
+
+    void spawnRuntime(unsigned long long ip);
 };
 
 
@@ -548,9 +562,10 @@ class Global {
     void killRuntime(Runtime* runtime) {
         if (runtime == runtimes->runtime) {
             std::cout << "[SYS] Killed runtime " << runtime << std::endl;
+            RuntimeNode* next = runtimes->next;
             delete runtime;
             delete runtimes;
-            runtimes = nullptr;
+            runtimes = next;
             return;
         }
         RuntimeNode* ptr = runtimes;
@@ -582,6 +597,10 @@ void Runtime::charge(unsigned long long ticksToAdd) {
 
 Entities Runtime::func_get_entity_type() {
     return global->farm[posY][posX];
+}
+
+void Runtime::spawnRuntime(unsigned long long ip) {
+    global->spawnRuntime(ip);
 }
 
 
@@ -1021,34 +1040,21 @@ Node* stmt(Node* inner) {
 }
 
 int main() {
-    // Node* program = set("x", mul(num(3), num(9)));
-    // program
-    //     ->then(set("y", sub(num(9), get("x"))))
-    //     ->then(set("z", get("y")))
-    //     // ->then(call("print", eq(num(-18), get("z"))))
-    //     ->then(call_internal("print", eq(call_internal("get_entity_type"), entity(Entities::Empty))))
+    // const char* argNames[1] = { "myarg" };
+    // Node* program = def("my_func", 1, argNames, call_internal("print", get("myarg")));
+    // program->then(set("x", add(num(123), num(456))))
+    // ->then(call("my_func", num(2026)))
+    // ->then(set("y", eq(num(99), get("x"))))
     // ;
+    Node* func = stmt(call_internal("print", num(6767)));
+    func->then(stmt(call_internal("sleep", num(1000))))
+    ->then(stmt(call_internal("print", num(9999))));
 
-    // Node* my_func = call_internal("print", num(1));
-    // my_func->then(call_internal("sleep", num(400)))
-    //     ->then(call_internal("print", num(3)))
-    //     ->then(call_internal("sleep", num(400)))
-    //     ->then(call_internal("print", num(5)));
-
-    // Node* program = def("my_func", my_func);
-    
-    // program
-    //     ->then(stmt(call_internal("spawn_drone", get("my_func"))))
-    //     ->then(call_internal("print", num(2)))
-    //     ->then(call_internal("sleep", num(400)))
-    //     ->then(call_internal("print", num(4)));
-    // ;
-
-    const char* argNames[1] = { "myarg" };
-    Node* program = def("my_func", 1, argNames, call_internal("print", get("myarg")));
-    program->then(set("x", add(num(123), num(456))))
-    ->then(call("my_func", num(2026)))
-    ->then(set("y", eq(num(99), get("x"))))
+    Node* program = def("my_func", 0, {}, func);
+    program
+    ->then(stmt(call_internal("print", num(0))))
+    ->then(stmt(call_internal("spawn_drone", get("my_func"))))
+    ->then(stmt(call_internal("print", num(8888))))
     ;
 
     std::cout << "Calling genOps\n";
