@@ -22,7 +22,7 @@ enum NodeType {
     Expression,
 };
 
-enum ValueType { Int, Double, Func, Unknown, Error };
+enum ValueType { Int, Double, Func, Unknown, None };
 
 class Node;
 class Global;
@@ -42,13 +42,11 @@ class Value {
     int valueInt;
     double valueDouble;
     unsigned long long valueFunc; // addr in instruction list
-    const char* valueError;
 
     Value() { type = Unknown; }
     Value(int value) { type = Int; valueInt = value; }
     Value(double value) { type = Double; valueDouble = value; }
     Value(unsigned long long value) { type = Func; valueFunc = value; }
-    Value(const char* value) { type = Error; valueError = value; }
 
     ValueType getType() const { return type; }
 
@@ -71,26 +69,35 @@ class Value {
             case Func:
                 os << "<Func>";
                 break;
-            case Error:
-                os << "<Error>";
-                break;
             case Unknown:
                 os << "<Unknown>";
                 break;
+            case None:
+                os << "<None>";
+                break;
         }
         return os;
+    }
+
+    static Value none() {
+        Value v = UNKNOWN;
+        v.type = None;
+        return v;
     }
 };
 
 
 
 
-#define opcase(name) case OpType::name: os << #name; if (op.dataStr != nullptr) os << ' ' << op.dataStr; break;
+#define opcase(name) case OpType::name: os << #name; \
+if (op.dataStr != nullptr) os << ' ' << op.dataStr; \
+if (op.dataInt != 0) os << ' ' << op.dataInt; \
+break;
 
 struct Op {
     OpType type;
     const char* dataStr = nullptr;
-    unsigned long long dataInt;
+    unsigned long long dataInt = 0;
     Value value;
 
     friend std::ostream& operator<<(std::ostream& os, const Op& op) {
@@ -309,7 +316,7 @@ class Runtime {
             unsigned long long oldTicks = ticks;
             Op op = ops[ip];
             bool needStep = true;
-            std::cout << "[Runtime " << this << "](" << ticks <<") Running op #" << ip << " with stack size " << stack.getSize() << '\n';
+            std::cout << "[Runtime " << this << "](" << ticks <<") Running op #" << ip << " (stack size " << stack.getSize() << ")\n";
             switch (op.type) {
                 case OpType::STOP:
                     finished = true;
@@ -373,15 +380,25 @@ class Runtime {
                     if (strcmp(op.dataStr, "print") == 0) {
                         std::cout << "[PRINT] " << stack.pop() << std::endl;
                     }
-                    if (strcmp(op.dataStr, "spawn_drone") == 0) {
+                    else if (strcmp(op.dataStr, "spawn_drone") == 0) {
                         // no args for now
                         Value func = stack.pop();
                         spawnRuntime(func.valueFunc);
-                        ticks += 500;
+                        ticks += 200;
                     }
-                    if (strcmp(op.dataStr, "sleep") == 0) {
+                    else if (strcmp(op.dataStr, "sleep") == 0) {
                         Value dur = stack.pop();
                         ticks += dur.valueInt;
+                    }
+                    else if (strcmp(op.dataStr, "get_entity_type") == 0) {
+                        Entities e = func_get_entity_type();
+                        int eid = idEntities(e);
+                        if (eid == idEntities(Entities::Empty)) stack.push(Value::none());
+                        else stack.push(Value(eid));
+                    }
+                    else {
+                        std::cout << "Unknown internal called: " << op.dataStr << std::endl;
+                        exit(-1);
                     }
                     break;
             }
@@ -398,57 +415,6 @@ class Runtime {
     void spawnRuntime(unsigned long long ip);
 };
 
-
-// // does not own the runtimes
-// struct ExecPQNode {
-//     Runtime* runtime;
-//     unsigned long long nextTick;
-//     ExecPQNode* next;
-// };
-
-// struct ExecPQ {
-//     ExecPQNode* head;
-//     ExecPQ() {
-//         head = nullptr;
-//     }
-
-//     ~ExecPQ() {
-//         while (!isEmpty()) dequeue();
-//     }
-
-//     bool isEmpty() const {
-//         return head == nullptr;
-//     }
-
-//     void enqueue(Runtime* runtime, unsigned long long nextTick) {
-//         ExecPQNode* node = new ExecPQNode;
-//         node->runtime = runtime;
-//         node->nextTick = nextTick;
-//         if (isEmpty() || nextTick < head->nextTick) {
-//             node->next = isEmpty() ? nullptr : head->next;
-//             head = node;
-//             return;
-//         }
-//         ExecPQNode* ptr = head;
-//         while (ptr->next != nullptr) {
-//             if (nextTick < ptr->next->nextTick) {
-//                 node->next = ptr->next;
-//                 ptr->next = node;
-//                 return;
-//             }
-//             ptr = ptr->next;
-//         }
-//         ptr->next = node;
-//         node->next = nullptr;
-//     }
-
-//     void dequeue() {
-//         if (isEmpty()) return;
-//         ExecPQNode* toDelete = head;
-//         head = head->next;
-//         delete toDelete;
-//     }
-// };
 
 struct RuntimeNode {
     Runtime* runtime;
@@ -655,6 +621,8 @@ struct OpNode {
 };
 
 
+
+
 #define freep(ptr) if (ptr != nullptr) { delete ptr; ptr = nullptr; }
 
 int _Node_count = 0;
@@ -696,38 +664,6 @@ void ptrAppend(OpNode*& ptr, Op op) {
 class Node {
     private:
 
-    Value funcCallInternal(Runtime* runtime) {
-        // assume self is funcCall
-
-        // if (strcmp(dataStr, "get_entity_type") == 0) {
-        //     runtime->charge(1);
-        //     return Value { static_cast<int>(runtime->func_get_entity_type()) };
-        // }
-        
-        // else if (strcmp(dataStr, "print") == 0) { // temp
-        //     EXPECT(child1);
-        //     Value x = child1->execute(runtime); CHECK(x);
-        //     std::cout << x << std::endl;
-        // }
-        // else if (strcmp(dataStr, "sleep") == 0) {
-        //     EXPECT(child1);
-        //     Value x = child1->execute(runtime); CHECK(x);
-        //     runtime->charge(x.valueInt);
-        //     // runtime->charge()
-        // }
-        // else if (strcmp(dataStr, "spawn_drone") == 0) {
-        //     EXPECT(child1);
-        //     Value x = child1->execute(runtime); CHECK(x); CHECK_TYPE(x, Func);
-        //     Runtime* runtime2 = runtime->global->spawnRuntime();
-        //     // TODO: set args
-        //     // TODO: parallel execution
-        //     x.valueFunc->execute(runtime2);
-        //     runtime->global->killRuntime(runtime2);
-        // }
-
-        return UNKNOWN;
-    }
-
     public:
     NodeType type;
     InstructionType itype;
@@ -757,68 +693,6 @@ class Node {
         freep(child2);
         freep(child3);
         _Node_count--;
-    }
-
-    Value execute(Runtime* runtime) {
-        // case Add: return 1 + child1->getTicks(runtime) + child2->getTicks(runtime);
-
-        if (type == Expression) {
-            switch (itype) {
-                case Literal:
-                    runtime->charge(0); // intentional, free
-                    return dataValue;
-                case BinaryOp: {
-                    runtime->charge(1);
-                    EXPECT(child1) EXPECT(child2)
-                    Value left = child1->execute(runtime); CHECK(left)
-                    Value right = child2->execute(runtime); CHECK(right)
-                    return left.binaryOp(dataChar, right);
-                }
-                case FuncCallInternal:
-                    return this->funcCallInternal(runtime);
-                case FuncCall: {
-                    Value func = runtime->varLookup(dataStr);
-                    if (func.type != Func) { return Value { "Object not callable" }; };
-                    Value arg1 = UNKNOWN, arg2 = UNKNOWN, arg3 = UNKNOWN;
-                    if (child1 != nullptr) {
-                        arg1 = child1->execute(runtime); CHECK(arg1);
-                    }
-                    if (child2 != nullptr) {
-                        arg2 = child2->execute(runtime); CHECK(arg2);
-                    }
-                    if (child3 != nullptr) {
-                        arg3 = child3->execute(runtime); CHECK(arg3);
-                    }
-                    runtime->enterFrame();
-                    runtime->varAssign("arg1", arg1);
-                    runtime->varAssign("arg2", arg2);
-                    runtime->varAssign("arg3", arg3);
-                    Value ret = UNKNOWN; // func.valueFunc->execute(runtime);
-                    runtime->exitFrame();
-                    return ret;
-                }
-                case Lookup:
-                    return runtime->varLookup(dataStr);
-            }
-        } else {
-            switch (itype) {
-                case Assignment: {
-                    runtime->charge(0);
-                    Value x = child1->execute(runtime); CHECK(x);
-                    runtime->varAssign(dataStr, x);
-                    break;
-                }
-                case Expr: {
-                    Value x = inner->execute(runtime); CHECK(x);
-                    break;
-                }
-            }
-            if (next != nullptr) {
-                Value x = next->execute(runtime); CHECK(x);
-            }
-        }
-
-        return UNKNOWN;
     }
 
     Node* then(Node* next) {
@@ -926,8 +800,8 @@ class Node {
             if (itype == FuncCallInternal || itype == FuncCall) {
                 std::cout << dataStr << "(";
                 if (child1 != nullptr) child1->dump();
-                if (child2 != nullptr) { std::cout << "< "; child2->dump(); }
-                if (child3 != nullptr) { std::cout << "< "; child3->dump(); }
+                if (child2 != nullptr) { std::cout << ", "; child2->dump(); }
+                if (child3 != nullptr) { std::cout << ", "; child3->dump(); }
                 std::cout << ")";
             }
             std::cout << ')';
@@ -938,6 +812,13 @@ class Node {
             if (itype == Assignment) {
                 std::cout << dataStr << " = ";
                 child1->dump();
+            }
+            if (itype == FuncDef) {
+                std::cout << "def " << dataStr << '(';
+                if (child1 != nullptr) std::cout << child1->dataStr;
+                if (child2 != nullptr) { std::cout << ", " << child2->dataStr; }
+                if (child3 != nullptr) { std::cout << ", " << child3->dataStr; }
+                std::cout << ":\n";
             }
             std::cout << '\n';
             if (next != nullptr) next->dump();
@@ -1046,15 +927,21 @@ int main() {
     // ->then(call("my_func", num(2026)))
     // ->then(set("y", eq(num(99), get("x"))))
     // ;
-    Node* func = stmt(call_internal("print", num(6767)));
-    func->then(stmt(call_internal("sleep", num(1000))))
-    ->then(stmt(call_internal("print", num(9999))));
+    Node* func = stmt(call_internal("print", num(2)));
+    func->then(stmt(call_internal("sleep", num(400))))
+    ->then(stmt(call_internal("print", num(4))))
+    ->then(stmt(call_internal("sleep", num(400))))
+    ->then(stmt(call_internal("print", num(6))));
 
     Node* program = def("my_func", 0, {}, func);
     program
     ->then(stmt(call_internal("print", num(0))))
+    ->then(stmt(call_internal("print", num(1))))
     ->then(stmt(call_internal("spawn_drone", get("my_func"))))
-    ->then(stmt(call_internal("print", num(8888))))
+    ->then(stmt(call_internal("print", num(3))))
+    ->then(stmt(call_internal("sleep", num(400))))
+    ->then(stmt(call_internal("print", num(5))))
+    ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
     ;
 
     std::cout << "Calling genOps\n";
@@ -1078,39 +965,15 @@ int main() {
     global->run();
 
     std::cout << "Execution ended, ticks = " << global->ticks << std::endl;
-
-    return 0;
-
-    // Global* global = new Global;
-    // // Runtime* runtime = global->getRootRuntime();
-
-    // std::cout << "[SYS] Begin Execution" << std::endl;
     
-    // // Value result = program->execute(runtime);
-    // Value result = global->run(program);
-
-    // std::cout << std::endl;
-    // std::cout << "[SYS] End Execution" << std::endl;
-    // std::cout << std::endl;
-    // // runtime->dumpSt();
-
-    // if (result.type == Error) {
-    //     std::cout << "\033[1;31mError:\033[m" << std::endl;
-    //     std::cout << result.valueError << std::endl;
-    //     return 0;
-    // }
-
-    // std::cout << "Tick count: " << global->ticks << std::endl;
-
-    // std::cout << std::endl;
     // std::cout << std::endl;
     // std::cout << "Construction:\n";
     // program->dump();
 
-    // delete program;
-    // delete global;
+    delete program;
+    delete global;
 
-    // std::cout << "Node count after cleanup: " << _Node_count << std::endl;
+    std::cout << "Node count after cleanup: " << _Node_count << std::endl;
 
-    // return 0;
+    return 0;
 }

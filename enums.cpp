@@ -15,9 +15,38 @@ enum class Entities {
     Treasure,
 };
 
+int idEntities(Entities e) {
+    if (e == Entities::Empty) return 0;
+    if (e == Entities::Apple) return 1;
+    if (e == Entities::Bush) return 2;
+    if (e == Entities::Cactus) return 3;
+    if (e == Entities::Carrots) return 4;
+    if (e == Entities::Dead_Pumpkin) return 5;
+    if (e == Entities::Dinosaur) return 6;
+    if (e == Entities::Grass) return 7;
+    if (e == Entities::Hedge) return 8;
+    if (e == Entities::Pumpkins) return 9;
+    if (e == Entities::Sunflowers) return 10;
+    if (e == Entities::Treasure) return 11;
+    std::cout << "idEntities: unknown entity" << std::endl;
+    exit(-1);
+}
+
 enum class Grounds { Grassland, Soil };
 
-
+enum class Items {
+    Bone,
+    Cactus,
+    Carrot,
+    Fertilizer,
+    Gold,
+    Hay,
+    Power,
+    Pumpkin,
+    Water,
+    Weird_Substance,
+    Wood,
+};
 
 
 
