@@ -1,54 +1,3 @@
-enum class Entities {
-    Empty,
-    Apple,
-    Bush,
-    Cactus,
-    Carrots,
-    Dead_Pumpkin,
-    Dinosaur,
-    Grass,
-    Hedge,
-    Pumpkins,
-    Sunflowers,
-    Treasure,
-};
-
-int idEntities(Entities e) {
-    if (e == Entities::Empty) return 0;
-    if (e == Entities::Apple) return 1;
-    if (e == Entities::Bush) return 2;
-    if (e == Entities::Cactus) return 3;
-    if (e == Entities::Carrots) return 4;
-    if (e == Entities::Dead_Pumpkin) return 5;
-    if (e == Entities::Dinosaur) return 6;
-    if (e == Entities::Grass) return 7;
-    if (e == Entities::Hedge) return 8;
-    if (e == Entities::Pumpkins) return 9;
-    if (e == Entities::Sunflowers) return 10;
-    if (e == Entities::Treasure) return 11;
-    std::cout << "idEntities: unknown entity" << std::endl;
-    exit(-1);
-}
-
-
-const char* reprEntities(Entities e) {
-    if (e == Entities::Empty) return "Entities.Empty";
-    if (e == Entities::Apple) return "Entities.Apple";
-    if (e == Entities::Bush) return "Entities.Bush";
-    if (e == Entities::Cactus) return "Entities.Cactus";
-    if (e == Entities::Carrots) return "Entities.Carrots";
-    if (e == Entities::Dead_Pumpkin) return "Entities.Dead_Pumpkin";
-    if (e == Entities::Dinosaur) return "Entities.Dinosaur";
-    if (e == Entities::Grass) return "Entities.Grass";
-    if (e == Entities::Hedge) return "Entities.Hedge";
-    if (e == Entities::Pumpkins) return "Entities.Pumpkins";
-    if (e == Entities::Sunflowers) return "Entities.Sunflowers";
-    if (e == Entities::Treasure) return "Entities.Treasure";
-    std::cout << "reprEntities: unknown entity" << std::endl;
-    exit(-1);
-}
-
-
 
 
 enum class Grounds { Grassland, Soil };
@@ -59,6 +8,77 @@ const char* reprGrounds(Grounds g) {
     std::cout << "reprGrounds: unknown ground" << std::endl;
     exit(-1);
 }
+
+enum class Entities {
+    Empty,
+    Apple,
+    Bush,
+    Cactus,
+    Carrot,
+    Dead_Pumpkin,
+    Dinosaur,
+    Grass,
+    Hedge,
+    Pumpkin,
+    Sunflower,
+    Treasure,
+    Tree,
+};
+
+int idEntities(Entities e) {
+    if (e == Entities::Empty) return 0;
+    if (e == Entities::Apple) return 1;
+    if (e == Entities::Bush) return 2;
+    if (e == Entities::Cactus) return 3;
+    if (e == Entities::Carrot) return 4;
+    if (e == Entities::Dead_Pumpkin) return 5;
+    if (e == Entities::Dinosaur) return 6;
+    if (e == Entities::Grass) return 7;
+    if (e == Entities::Hedge) return 8;
+    if (e == Entities::Pumpkin) return 9;
+    if (e == Entities::Sunflower) return 10;
+    if (e == Entities::Treasure) return 11;
+    if (e == Entities::Tree) return 12;
+    std::cout << "idEntities: unknown entity" << std::endl;
+    exit(-1);
+}
+
+bool entityIsPlantable(Entities e, Grounds g) {
+    switch (e) {
+        case Entities::Grass:
+        case Entities::Bush:
+        case Entities::Tree:
+            return true;
+        case Entities::Carrot:
+        case Entities::Pumpkin:
+        case Entities::Sunflower:
+        case Entities::Cactus:
+            return g == Grounds::Soil;
+    }
+    return false;
+}
+
+
+const char* reprEntities(Entities e) {
+    if (e == Entities::Empty) return "Entities.Empty";
+    if (e == Entities::Apple) return "Entities.Apple";
+    if (e == Entities::Bush) return "Entities.Bush";
+    if (e == Entities::Cactus) return "Entities.Cactus";
+    if (e == Entities::Carrot) return "Entities.Carrot";
+    if (e == Entities::Dead_Pumpkin) return "Entities.Dead_Pumpkin";
+    if (e == Entities::Dinosaur) return "Entities.Dinosaur";
+    if (e == Entities::Grass) return "Entities.Grass";
+    if (e == Entities::Hedge) return "Entities.Hedge";
+    if (e == Entities::Pumpkin) return "Entities.Pumpkin";
+    if (e == Entities::Sunflower) return "Entities.Sunflower";
+    if (e == Entities::Treasure) return "Entities.Treasure";
+    if (e == Entities::Tree) return "Entities.Tree";
+    std::cout << "reprEntities: unknown entity" << std::endl;
+    exit(-1);
+}
+
+
+
 
 
 enum class Direction { North, East, South, West };

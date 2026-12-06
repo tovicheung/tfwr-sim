@@ -190,11 +190,14 @@ class Runtime {
     
     void spawnRuntime(unsigned long long ip);
 
+    double secsToTicks(double secs);
+
     Entities func_get_entity_type();
     Grounds func_get_ground_type();
     void func_set_entity_type(Entities);
     void func_set_ground_type(Grounds);
     void func_move(int dx, int dy);
+    bool func_plant(Entities e);
 
     void enterFrame(unsigned long long stackSize = static_cast<unsigned long long>(-1)) {
         callFrame = callFrame->spawn();
@@ -313,12 +316,24 @@ class Runtime {
                             (d == Direction::East ? 1 : (d == Direction::West ? -1 : 0)),
                             (d == Direction::North ? 1 : (d == Direction::South ? -1 : 0))
                         );
+                        charge(200);
                     }
                     else if (strcmp(op.dataStr, "get_pos_x") == 0) {
                         stack.push(Value(posX));
+                        charge(1);
                     }
                     else if (strcmp(op.dataStr, "get_pos_y") == 0) {
                         stack.push(Value(posY));
+                        charge(1);
+                    }
+                    else if (strcmp(op.dataStr, "plant") == 0) {
+                        Value v = stack.pop();
+                        if (v.type != ValueType::Entities) {
+                            std::cout << "plant(): expected a Entity" << std::endl;
+                            exit(-1);
+                        }
+                        bool ok = func_plant(v.valueEntities);
+                        charge(ok ? 200 : 1);
                     }
                     else {
                         std::cout << "Unknown internal called: " << op.dataStr << std::endl;
@@ -363,8 +378,14 @@ class Global {
     public:
     Entities farm[MAX_WORLD_SIZE][MAX_WORLD_SIZE];
     Grounds ground[MAX_WORLD_SIZE][MAX_WORLD_SIZE];
+    int measurement[MAX_WORLD_SIZE][MAX_WORLD_SIZE]; // TODO: measure() on apples can give (x, y)
+    double baseGrowthDuration[MAX_WORLD_SIZE][MAX_WORLD_SIZE];
+    double growth[MAX_WORLD_SIZE][MAX_WORLD_SIZE];
     unsigned long long items[NUM_ITEMS];
     int worldSize = MAX_WORLD_SIZE;
+
+    int ticksPerSec = 400;
+    // scaled up by speed upgrade/sunflower, so that drone actions are faster but crops still have fixed base grow duration
 
     RuntimeNode* runtimes;
 
@@ -428,6 +449,24 @@ class Global {
                     node = node->next;
                 }
             }
+
+            for (int i = 0; i < MAX_WORLD_SIZE; i++) {
+                for (int j = 0; j < MAX_WORLD_SIZE; j++) {
+                    if (baseGrowthDuration[i][j] != 0) {
+                        if (growth[i][j] < baseGrowthDuration[i][j]) {
+                            growth[i][j] += 1 / static_cast<double>(ticksPerSec); // TODO: affected by water level
+                            if (growth[i][j] > baseGrowthDuration[i][j]) {
+                                growth[i][j] = baseGrowthDuration[i][j];
+                            }
+
+                            if (growth[i][j] == baseGrowthDuration[i][j]) {
+                                std::cout << "[Global] Finished growing at " << i << ' ' << j << '\n';
+                            }
+                        }
+                    }
+                }
+            }
+
             ticks++;
         }
         return UNKNOWN;
@@ -489,6 +528,10 @@ Grounds Runtime::func_get_ground_type() {
     return global->ground[posY][posX];
 }
 
+double Runtime::secsToTicks(double secs) {
+    return secs * global->ticksPerSec;
+}
+
 void Runtime::func_set_entity_type(Entities e) {
     global->farm[posY][posX] = e;
 }
@@ -504,6 +547,19 @@ void Runtime::spawnRuntime(unsigned long long ip) {
 void Runtime::func_move(int dx, int dy) {
     posX = (posX + dx + global->worldSize) % global->worldSize;
     posY = (posY + dy + global->worldSize) % global->worldSize;
+}
+
+bool Runtime::func_plant(Entities e) {
+    bool ok = entityIsPlantable(e, func_get_ground_type());
+    if (!ok) return false;
+    Entities cur = func_get_entity_type();
+    if (cur != Entities::Empty && cur != Entities::Dead_Pumpkin) {
+        return false;
+    }
+    func_set_entity_type(e);
+    global->baseGrowthDuration[posY][posX] = 5; // temp 5 seconds
+    global->growth[posY][posX] = 0; // temp 5 seconds
+    return true;
 }
 
 
@@ -879,17 +935,10 @@ int main() {
     program
         ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
         ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
-        ->then(stmt(call_internal("till")))
-        ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
-        ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
-        ->then(stmt(call_internal("move", val(Value(Direction::East)))))
-        ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
-        ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
-        ->then(stmt(call_internal("move", val(Value(Direction::West)))))
-        ->then(stmt(call_internal("move", val(Value(Direction::West)))))
-        ->then(stmt(call_internal("move", val(Value(Direction::East)))))
-        ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
-        ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
+        // ->then(stmt(call_internal("till")))
+        ->then(stmt(call_internal("plant", val(Value(Entities::Grass)))))
+        ->then(stmt(call_internal("sleep", num(400 * 6))))
+        // ->then(stmt(call_internal("print", call_internal(""))))
     ;
 
     std::cout << "Calling genOps\n";
