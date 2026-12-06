@@ -292,10 +292,10 @@ class Runtime {
 
     Entities func_get_entity_type();
 
-    void enterFrame() {
+    void enterFrame(unsigned long long stackSize = static_cast<unsigned long long>(-1)) {
         callFrame = callFrame->spawn();
         callFrame->returnIp = ip + 1;
-        callFrame->stackSize = stack.getSize();
+        callFrame->stackSize = stackSize == static_cast<unsigned long long>(-1) ? stack.getSize() : stackSize;
     }
 
     void exitFrame() {
@@ -309,7 +309,7 @@ class Runtime {
             unsigned long long oldTicks = ticks;
             Op op = ops[ip];
             bool needStep = true;
-            std::cout << "[Runtime] Running op #" << ip << " with stack size " << stack.getSize() << '\n';
+            std::cout << "[Runtime " << this << "] Running op #" << ip << " with stack size " << stack.getSize() << '\n';
             switch (op.type) {
                 case OpType::STOP:
                     finished = true;
@@ -325,10 +325,12 @@ class Runtime {
                     break;
                 }
                 case OpType::CALL: {
-                    // assume Func object in stack
+                    unsigned long long argc = op.dataInt;
+                    // [top] Func, argN, argN-1, ..., arg2, arg1
                     Value val = stack.pop();
                     unsigned long long addr = val.valueFunc;
-                    enterFrame();
+                    unsigned long long stackSize = stack.getSize() - argc;
+                    enterFrame(stackSize);
                     ip = addr;
                     needStep = false;
                     break;
@@ -363,6 +365,9 @@ class Runtime {
                     varAssign(op.dataStr, stack.pop());
                     break;
                 case OpType::CALL_INTERNAL:
+                    // ASSUME all args popped
+                    // unsigned long long argc = op.dataInt;
+                    // Value arg1 = stack.pop();
                     if (strcmp(op.dataStr, "print") == 0) {
                         std::cout << "[PRINT] " << stack.pop() << std::endl;
                     }
@@ -812,7 +817,6 @@ class Node {
                 EXPECTa(child1) EXPECTa(child2)
                 child1->genOps(ptr);
                 child2->genOps(ptr);
-                Op* ops = new Op [1];
                 OpType type;
                 if (dataChar == '+') type = OpType::ADD;
                 else if (dataChar == '-') type = OpType::SUB;
@@ -823,30 +827,42 @@ class Node {
                     std::exit(-1);
                 }
                 ptrAppend(ptr, op(type));
-            } else if (itype == FuncCallInternal) {\
+            } else if (itype == FuncCallInternal) {
+                unsigned long long argc = 0;
                 if (child1 != nullptr) {
                     child1->genOps(ptr);
+                    argc++;
                     if (child2 != nullptr) {
                         child2->genOps(ptr);
+                        argc++;
                         if (child3 != nullptr) {
                             child3->genOps(ptr);
+                            argc++;
                         }
                     }
                 }
-                ptrAppend(ptr, op(OpType::CALL_INTERNAL, dataStr));
+                Op op1 = op(OpType::CALL_INTERNAL, dataStr);
+                op1.dataInt = argc;
+                ptrAppend(ptr, op1);
                 
             } else if (itype == FuncCall) {
+                unsigned long long argc = 0;
                 if (child1 != nullptr) {
                     child1->genOps(ptr);
+                    argc++;
                     if (child2 != nullptr) {
                         child2->genOps(ptr);
+                        argc++;
                         if (child3 != nullptr) {
                             child3->genOps(ptr);
+                            argc++;
                         }
                     }
                 }
                 ptrAppend(ptr, op(OpType::GET, dataStr));
-                ptrAppend(ptr, op(OpType::CALL));
+                Op op2 = op(OpType::CALL);
+                op2.dataInt = argc;
+                ptrAppend(ptr, op2);
             } else if (itype == Lookup) {
                 ptrAppend(ptr, op(OpType::GET, dataStr));
             }
@@ -862,6 +878,15 @@ class Node {
                 ptrAppend(ptr, op(OpType::SET, dataStr));
                 ptrAppend(ptr, op(OpType::JUMP_BY));
                 OpNode* begin = ptr;
+                if (dataInt >= 3) {
+                    ptrAppend(ptr, op(OpType::SET, child3->dataStr));
+                }
+                if (dataInt >= 2) {
+                    ptrAppend(ptr, op(OpType::SET, child2->dataStr));
+                }
+                if (dataInt >= 1) {
+                    ptrAppend(ptr, op(OpType::SET, child1->dataStr));
+                }
                 inner->genOps(ptr);
                 ptrAppend(ptr, op(OpType::RET)); // temp
                 unsigned long long dx = begin->getLength();
@@ -969,13 +994,23 @@ Node* call(const char* name, Node* arg1 = nullptr, Node* arg2 = nullptr, Node* a
     return node;
 }
 
-Node* def(const char* name, Node* inner) {
+Node* def(const char* name, int argc, const char** args, Node* inner) {
     // Value func = Value { inner };
     // return set(name, val(func));
 
     Node* node = new Node { Instruction, FuncDef };
     node->dataStr = name;
     node->inner = inner;
+    node->dataInt = argc;
+    if (argc >= 1) {
+        node->child1 = set(args[0], val(UNKNOWN));
+    }
+    if (argc >= 2) {
+        node->child2 = set(args[1], val(UNKNOWN));
+    }
+    if (argc >= 3) {
+        node->child3 = set(args[2], val(UNKNOWN));
+    }
     return node;
 }
 
@@ -1009,9 +1044,10 @@ int main() {
     //     ->then(call_internal("print", num(4)));
     // ;
 
-    Node* program = def("my_func", eq(num(67), num(69)));
+    const char* argNames[1] = { "myarg" };
+    Node* program = def("my_func", 1, argNames, call_internal("print", get("myarg")));
     program->then(set("x", add(num(123), num(456))))
-    ->then(call("my_func"))
+    ->then(call("my_func", num(2026)))
     ->then(set("y", eq(num(99), get("x"))))
     ;
 

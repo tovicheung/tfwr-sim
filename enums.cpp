@@ -47,8 +47,9 @@ enum class OpType {
     JUMP_IF_FALSE,
 
     PUSH_FUNC_ADDR,
-    CALL_INTERNAL, // arg: name, pops argcount, then pop args one by one
-    CALL, // no arg, calls the Func object on stack
+
+    CALL_INTERNAL, // arg: name, argc, pop args one by one from stack
+    CALL, // arg: argc, pop args one by one from stack
 
     RET, // default is UNKNOWN which corresponds to None
 
