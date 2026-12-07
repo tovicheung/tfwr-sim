@@ -343,11 +343,25 @@ class Runtime {
                     break;
                 case OpType::ADD:
                 case OpType::SUB:
+                case OpType::MUL:
                 case OpType::EQ:
+                case OpType::NE:
+                case OpType::LT:
+                case OpType::LE:
+                case OpType::GT:
+                case OpType::GE:
+                case OpType::LAND:
+                case OpType::LOR:
                 {
                     Value v1 = stack.pop();
                     Value v2 = stack.pop();
                     stack.push(v1.binaryOp(op.type, v2));
+                    break;
+                }
+                case OpType::NEG:
+                case OpType::LNOT:
+                {
+                    stack.push(stack.pop().unaryOp(op.type));
                     break;
                 }
                 case OpType::GET:
@@ -696,7 +710,7 @@ class Node {
     Node* child3 = nullptr;
     
     int dataInt = 0;
-    char dataChar = '\0';
+    OpType dataOp;
     const char* dataStr = nullptr;
     Value dataValue = UNKNOWN;
 
@@ -730,30 +744,11 @@ class Node {
                 EXPECTa(child1) EXPECTa(child2)
                 child1->genOps(ptr);
                 child2->genOps(ptr);
-                OpType type;
-                if (dataChar == '+') type = OpType::ADD;
-                else if (dataChar == '-') type = OpType::SUB;
-                else if (dataChar == '*') type = OpType::MUL;
-                else if (dataChar == '=') type = OpType::EQ;
-                else if (dataChar == '!') type = OpType::NE;
-                else if (dataChar == 'a') type = OpType::LAND;
-                else if (dataChar == 'o') type = OpType::LOR;
-                else {
-                    std::cout << "Unknown binaryOp dataChar " << dataChar << std::endl;
-                    std::exit(-1);
-                }
-                ptrAppend(ptr, op(type));
+                ptrAppend(ptr, op(dataOp));
             } else if (itype == UnaryOp) {
                 EXPECTa(inner);
                 inner->genOps(ptr);
-                OpType type;
-                if (dataChar == '-') type = OpType::NEG;
-                else if (dataChar == 'n') type = OpType::LNOT;
-                else {
-                    std::cout << "Unknown unaryOp dataChar " << dataChar << std::endl;
-                    std::exit(-1);
-                }
-                ptrAppend(ptr, op(type));
+                ptrAppend(ptr, op(dataOp));
             } else if (itype == FuncCallInternal) {
                 unsigned long long argc = 0;
                 if (child1 != nullptr) {
@@ -829,7 +824,8 @@ class Node {
         if (type == Expression) {
             std::cout << '('; 
             if (itype == Literal) std::cout << dataValue;
-            if (itype == BinaryOp) { child1->dump(); std::cout << dataChar; child2->dump(); }
+            // TODO
+            // if (itype == BinaryOp) { child1->dump(); std::cout << dataChar; child2->dump(); }
             if (itype == Lookup) { std::cout << dataStr; }
             if (itype == FuncCallInternal || itype == FuncCall) {
                 std::cout << dataStr << "(";
@@ -886,29 +882,33 @@ Node* entity(Entities ent) {
 
 #define defBinary(name, op) Node* name(Node* left, Node* right) { \
     Node* node = new Node { Expression, BinaryOp }; \
-    node->dataChar = (#op[0]); \
+    node->dataOp = op; \
     node->child1 = left; \
     node->child2 = right; \
     return node; \
 }
 
-defBinary(add, +)
-defBinary(sub, -)
-defBinary(mul, *)
-defBinary(eq, =)
-defBinary(ne, !)
-defBinary(logic_and, a)
-defBinary(logic_or, o)
+defBinary(add, OpType::ADD)
+defBinary(sub, OpType::SUB)
+defBinary(mul, OpType::MUL)
+defBinary(eq, OpType::EQ)
+defBinary(ne, OpType::NE)
+defBinary(lt, OpType::LT)
+defBinary(le, OpType::LE)
+defBinary(gt, OpType::GT)
+defBinary(ge, OpType::GE)
+defBinary(land, OpType::LAND)
+defBinary(lor, OpType::LOR)
 
 #define defUnary(name, op) Node* name(Node* inner) { \
     Node* node = new Node { Expression, UnaryOp }; \
-    node->dataChar = (#op[0]); \
+    node->dataOp = op; \
     node->inner = inner; \
     return node; \
 }
 
-defUnary(logic_not, n)
-defUnary(neg, -)
+defUnary(lnot, OpType::LNOT)
+defUnary(neg, OpType::NEG)
 
 Node* get(const char* name) {
     Node* node = new Node { Expression, Lookup };
@@ -968,6 +968,7 @@ Node* stmt(Node* inner) {
 }
 
 int main() {
+    // test(concurrency)
     // Node* func = stmt(call_internal("print", num(2)));
     // func->then(stmt(call_internal("sleep", num(400))))
     // ->then(stmt(call_internal("print", num(4))))
@@ -985,18 +986,23 @@ int main() {
     // ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
     // ;
 
-    Node* program = stmt(call_internal("print", eq(val(Entities::Apple), val(Entities::Apple))));
-    program
-        ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
-        // ->then(stmt(call_internal("till")))
-        ->then(stmt(call_internal("plant", val(Value(Entities::Grass)))))
-        ->then(stmt(call_internal("harvest")))
-        ->then(stmt(call_internal("plant", val(Value(Entities::Grass)))))
-        ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
-        ->then(stmt(call_internal("sleep", num(400 * 6))))
-        ->then(stmt(call_internal("harvest")))
-        ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
-    ;
+    // test(growth)
+    // Node* program = stmt(call_internal("print", eq(val(Entities::Apple), val(Entities::Apple))));
+    // program
+    //     ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
+    //     // ->then(stmt(call_internal("till")))
+    //     ->then(stmt(call_internal("plant", val(Value(Entities::Grass)))))
+    //     ->then(stmt(call_internal("harvest")))
+    //     ->then(stmt(call_internal("plant", val(Value(Entities::Grass)))))
+    //     ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
+    //     ->then(stmt(call_internal("sleep", num(400 * 6))))
+    //     ->then(stmt(call_internal("harvest")))
+    //     ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
+    // ;
+
+    // test(controlflow)
+    Node* program = stmt(call_internal("print", val(Value(123))));
+    
 
     std::cout << "Calling genOps\n";
     OpNode* ops = new OpNode;
