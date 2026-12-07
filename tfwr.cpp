@@ -960,7 +960,7 @@ int main() {
     // ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
     // ;
 
-    Node* program = stmt(call_internal("print", num(0)));
+    Node* program = stmt(call_internal("print", eq(val(Entities::Apple), val(Entities::Apple))));
     program
         ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
         // ->then(stmt(call_internal("till")))

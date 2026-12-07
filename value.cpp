@@ -8,6 +8,7 @@ enum class ValueType { Int, Double, Func, Unknown, None, Entities, Grounds, Dire
 #define _inner(x) value ## x
 #define _binaryNatural(_opchar, _op, thisType, otherType) if (op == (#_opchar[0]) && type == ValueType::thisType && other.type == ValueType::otherType) { return Value { _inner(thisType) _op other._inner(otherType) }; }
 #define _binaryBinary(opchar, op, type1, type2) _binaryNatural(opchar, op, type1, type1) _binaryNatural(opchar, op, type1, type2) _binaryNatural(opchar, op, type2, type1) _binaryNatural(opchar, op, type2, type2)
+#define _eqSingular(theType) if (op == '=' && type == ValueType::theType && other.type == ValueType::theType) return Value { 1 };
 
 class Value {
     public:
@@ -34,6 +35,11 @@ class Value {
         _binaryBinary(-, -, Int, Double)
         _binaryBinary(*, *, Int, Double)
         _binaryBinary(=, ==, Int, Double)
+        _binaryNatural(=, ==, Entities, Entities)
+        _binaryNatural(=, ==, Grounds, Grounds)
+        _binaryNatural(=, ==, Direction, Direction)
+        _eqSingular(None)
+        if (op == '=') return { 0 };
         return UNKNOWN;
     }
 
