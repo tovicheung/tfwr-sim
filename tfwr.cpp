@@ -228,7 +228,9 @@ class Runtime {
         }
         else if (strcmp(name, "sleep") == 0) {
             Value dur = stack.pop();
-            ticks += dur.valueInt;
+            if (dur.valueInt > 0) {
+                ticks += dur.valueInt;
+            }
         }
         else if (strcmp(name, "get_entity_type") == 0) {
             Entities e = func_get_entity_type();
@@ -283,7 +285,7 @@ class Runtime {
                 return;
             }
             bool ok = func_can_harvest();
-            func_set_entity_type(Entities::Empty);
+            func_set_entity_type(Entities::Empty); // immature crops are destroyed without yield
             if (ok) {
                 if (e == Entities::Grass) {
                     func_change_item(Items::Hay, 1);
@@ -378,9 +380,9 @@ class Runtime {
                 case OpType::LAND:
                 case OpType::LOR:
                 {
-                    Value v1 = stack.pop();
-                    Value v2 = stack.pop();
-                    stack.push(v1.binaryOp(op.type, v2));
+                    Value right = stack.pop();
+                    Value left = stack.pop();
+                    stack.push(left.binaryOp(op.type, right));
                     break;
                 }
                 case OpType::NEG:
@@ -462,12 +464,28 @@ class Global {
                 ground[i][j] = Grounds::Grassland;
             }
         }
+        for (int i = 0; i < 32; i++) {
+            for (int j = 0; j < 32; j++) {
+                measurement[i][j] = 0;
+            }
+        }
+        for (int i = 0; i < 32; i++) {
+            for (int j = 0; j < 32; j++) {
+                baseGrowthDuration[i][j] = 0;
+            }
+        }
+        for (int i = 0; i < 32; i++) {
+            for (int j = 0; j < 32; j++) {
+                growth[i][j] = 0;
+            }
+        }
 
         for (int i = 0; i < NUM_ITEMS; i++) {
             items[i] = 100;
         }
 
         this->ops = ops;
+        runtimes = nullptr;
     }
 
     ~Global() {
@@ -581,7 +599,8 @@ class Global {
 
 bool Runtime::func_change_item(Items item, int delta) {
     int idx = idItems(item);
-    if (global->items[idx] + delta < 0) return false;
+    // if (global->items[idx] + delta < 0) return false;
+    if (delta < 0 && global->items[idx] + delta < global->items[idx]) return false; // overflow
     global->items[idx] += delta;
     std::cout << "[Game] Changed " << reprItems(item) << " by " << delta << std::endl;
     return true;
@@ -847,7 +866,7 @@ class Node {
             } else if (itype == If) {
                 inner->genOps(ptr);
                 if (child2 == nullptr) {
-                    ptrAppend(ptr, op(OpType::JUMP_BY_IF_TRUE));
+                    ptrAppend(ptr, op(OpType::JUMP_BY_IF_FALSE));
                     OpNode* begin = ptr;
                     child1->genOps(ptr);
                     unsigned long long dx = begin->getLength();

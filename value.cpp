@@ -39,7 +39,7 @@ class Value {
         switch (type) {
             case ValueType::Unknown: return false;
             case ValueType::Bool: return valueBool;
-            case ValueType::Int: return valueInt != 0;
+            case ValueType::Int: return valueDouble != 0;
             case ValueType::Double: return valueInt != 0;
             case ValueType::Entities: case ValueType::Grounds: case ValueType::Direction: return true;
         }
@@ -66,10 +66,17 @@ class Value {
             Value conv = { static_cast<int>(valueBool) };
             return conv.binaryOp(op, other);
         }
+        if (other.type == ValueType::Bool) {
+            Value conv = { static_cast<int>(other.valueBool) };
+            return binaryOp(op, conv);
+        }
         _binaryBinary(OpType::ADD, +, Int, Double)
         _binaryBinary(OpType::SUB, -, Int, Double)
         _binaryBinary(OpType::MUL, *, Int, Double)
         _binaryBinary(OpType::EQ, ==, Int, Double)
+        _binaryBinary(OpType::LT, <, Int, Double)
+        _binaryBinary(OpType::LE, <=, Int, Double)
+        _binaryBinary(OpType::GE, >=, Int, Double)
         _binaryNatural(OpType::EQ, ==, Entities, Entities)
         _binaryNatural(OpType::EQ, ==, Grounds, Grounds)
         _binaryNatural(OpType::EQ, ==, Direction, Direction)
