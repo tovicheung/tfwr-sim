@@ -214,6 +214,87 @@ class Runtime {
         callFrame = callFrame->finish();
     }
 
+    void callInternal(const char* name) {
+        if (strcmp(name, "print") == 0) {
+            std::cout << "[PRINT] " << stack.pop() << std::endl;
+        }
+        else if (strcmp(name, "spawn_drone") == 0) {
+            // no args for now
+            Value func = stack.pop();
+            spawnRuntime(func.valueFunc);
+            charge(200);
+        }
+        else if (strcmp(name, "sleep") == 0) {
+            Value dur = stack.pop();
+            ticks += dur.valueInt;
+        }
+        else if (strcmp(name, "get_entity_type") == 0) {
+            Entities e = func_get_entity_type();
+            if (e == Entities::Empty) stack.push(Value::none());
+            else stack.push(Value(e));
+            charge(1);
+        }
+        else if (strcmp(name, "get_ground_type") == 0) {
+            Grounds g = func_get_ground_type();
+            stack.push(g);
+            charge(1);
+        }
+        else if (strcmp(name, "till") == 0) {
+            Grounds g = func_get_ground_type();
+            if (g == Grounds::Grassland) func_set_ground_type(Grounds::Soil);
+            else func_set_ground_type(Grounds::Grassland);
+            func_set_entity_type(Entities::Empty);
+        }
+        else if (strcmp(name, "move") == 0) {
+            Value v = stack.pop();
+            if (v.type != ValueType::Direction) {
+                std::cout << "move() expected a direction" << std::endl;
+            }
+            Direction d = v.valueDirection;
+            func_move(
+                (d == Direction::East ? 1 : (d == Direction::West ? -1 : 0)),
+                (d == Direction::North ? 1 : (d == Direction::South ? -1 : 0))
+            );
+            charge(200);
+        }
+        else if (strcmp(name, "get_pos_x") == 0) {
+            stack.push(Value(posX));
+            charge(1);
+        }
+        else if (strcmp(name, "get_pos_y") == 0) {
+            stack.push(Value(posY));
+            charge(1);
+        }
+        else if (strcmp(name, "plant") == 0) {
+            Value v = stack.pop();
+            if (v.type != ValueType::Entities) {
+                std::cout << "plant(): expected a Entity" << std::endl;
+                exit(-1);
+            }
+            bool ok = func_plant(v.valueEntities);
+            charge(ok ? 200 : 1);
+        }
+        else if (strcmp(name, "harvest") == 0) {
+            Entities e = func_get_entity_type();
+            if (e == Entities::Empty) {
+                charge(1);
+                return;
+            }
+            bool ok = func_can_harvest();
+            func_set_entity_type(Entities::Empty);
+            if (ok) {
+                if (e == Entities::Grass) {
+                    func_change_item(Items::Hay, 1);
+                }
+            }
+            charge(200);
+        }
+        else {
+            std::cout << "Unknown internal called: " << name << std::endl;
+            exit(-1);
+        }
+    }
+
     void step(bool &finished) {
         while (true) {
             unsigned long long oldTicks = ticks;
@@ -279,84 +360,7 @@ class Runtime {
                     break;
                 case OpType::CALL_INTERNAL:
                     // ASSUME all args willl be popped
-                    if (strcmp(op.dataStr, "print") == 0) {
-                        std::cout << "[PRINT] " << stack.pop() << std::endl;
-                    }
-                    else if (strcmp(op.dataStr, "spawn_drone") == 0) {
-                        // no args for now
-                        Value func = stack.pop();
-                        spawnRuntime(func.valueFunc);
-                        charge(200);
-                    }
-                    else if (strcmp(op.dataStr, "sleep") == 0) {
-                        Value dur = stack.pop();
-                        ticks += dur.valueInt;
-                    }
-                    else if (strcmp(op.dataStr, "get_entity_type") == 0) {
-                        Entities e = func_get_entity_type();
-                        if (e == Entities::Empty) stack.push(Value::none());
-                        else stack.push(Value(e));
-                        charge(1);
-                    }
-                    else if (strcmp(op.dataStr, "get_ground_type") == 0) {
-                        Grounds g = func_get_ground_type();
-                        stack.push(g);
-                        charge(1);
-                    }
-                    else if (strcmp(op.dataStr, "till") == 0) {
-                        Grounds g = func_get_ground_type();
-                        if (g == Grounds::Grassland) func_set_ground_type(Grounds::Soil);
-                        else func_set_ground_type(Grounds::Grassland);
-                        func_set_entity_type(Entities::Empty);
-                    }
-                    else if (strcmp(op.dataStr, "move") == 0) {
-                        Value v = stack.pop();
-                        if (v.type != ValueType::Direction) {
-                            std::cout << "move() expected a direction" << std::endl;
-                        }
-                        Direction d = v.valueDirection;
-                        func_move(
-                            (d == Direction::East ? 1 : (d == Direction::West ? -1 : 0)),
-                            (d == Direction::North ? 1 : (d == Direction::South ? -1 : 0))
-                        );
-                        charge(200);
-                    }
-                    else if (strcmp(op.dataStr, "get_pos_x") == 0) {
-                        stack.push(Value(posX));
-                        charge(1);
-                    }
-                    else if (strcmp(op.dataStr, "get_pos_y") == 0) {
-                        stack.push(Value(posY));
-                        charge(1);
-                    }
-                    else if (strcmp(op.dataStr, "plant") == 0) {
-                        Value v = stack.pop();
-                        if (v.type != ValueType::Entities) {
-                            std::cout << "plant(): expected a Entity" << std::endl;
-                            exit(-1);
-                        }
-                        bool ok = func_plant(v.valueEntities);
-                        charge(ok ? 200 : 1);
-                    }
-                    else if (strcmp(op.dataStr, "harvest") == 0) {
-                        Entities e = func_get_entity_type();
-                        if (e == Entities::Empty) {
-                            charge(1);
-                        } else {
-                            bool ok = func_can_harvest();
-                            if (ok) {
-                                if (e == Entities::Grass) {
-                                    func_change_item(Items::Hay, 1);
-                                }
-                            }
-                            charge(200);
-                        }
-                        func_set_entity_type(Entities::Empty);
-                    }
-                    else {
-                        std::cout << "Unknown internal called: " << op.dataStr << std::endl;
-                        exit(-1);
-                    }
+                    callInternal(op.dataStr);
                     break;
             }
 
@@ -570,6 +574,8 @@ double Runtime::secsToTicks(double secs) {
 
 void Runtime::func_set_entity_type(Entities e) {
     global->farm[posY][posX] = e;
+    global->baseGrowthDuration[posY][posX] = 0;
+    global->growth[posY][posX] = 0;
 }
 
 void Runtime::func_set_ground_type(Grounds g) {
@@ -602,24 +608,16 @@ bool Runtime::func_plant(Entities e) {
 struct Op;
 
 struct OpNode {
-    // OpsNode* before;
-    // Op* ops;
     Op op;
     OpNode* next;
     unsigned long long _index = 0;
-    // unsigned long long size;
 
     void dump() {
-        // if (before != nullptr) before->dump();
-        // for (unsigned long long i = 0; i < size; i++) {
-        //     std::cout << ops[i] << std::endl;
-        // }
         std::cout << '(' << _index << ") " << op << '\n';
         if (next != nullptr) next->dump();
     }
 
     unsigned long long getLength() {
-        // return size + (before == nullptr ? 0 : before->getLength());
         return 1 + (next == nullptr ? 0 : next->getLength());
     }
 
@@ -638,11 +636,6 @@ struct OpNode {
 
     private:
     void _resolve(Op* arr, unsigned long long &len) {
-        // if (before != nullptr) before->_resolve(arr, len);
-        // for (unsigned long long i = 0; i < size; i++) {
-        //     arr[len] = ops[i];
-        //     len++;
-        // }
         arr[len] = op;
         len++;
         if (next != nullptr) next->_resolve(arr, len);
@@ -978,7 +971,6 @@ int main() {
         ->then(stmt(call_internal("sleep", num(400 * 6))))
         ->then(stmt(call_internal("harvest")))
         ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
-        // ->then(stmt(call_internal("print", call_internal(""))))
     ;
 
     std::cout << "Calling genOps\n";
