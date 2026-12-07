@@ -1,4 +1,4 @@
-
+#include <iostream>
 
 enum class Grounds { Grassland, Soil };
 
@@ -111,7 +111,7 @@ enum class Items {
 
 const int NUM_ITEMS = 11;
 
-const Items items[NUM_ITEMS] = {
+const Items ITEMS[NUM_ITEMS] = {
     Items::Bone,
     Items::Cactus,
     Items::Carrot,
@@ -124,6 +124,42 @@ const Items items[NUM_ITEMS] = {
     Items::Weird_Substance,
     Items::Wood,
 };
+
+int idItems(Items item) {
+    switch (item) {
+        case Items::Bone: return 0;
+        case Items::Cactus: return 1;
+        case Items::Carrot: return 2;
+        case Items::Fertilizer: return 3;
+        case Items::Gold: return 4;
+        case Items::Hay: return 5;
+        case Items::Power: return 6;
+        case Items::Pumpkin: return 7;
+        case Items::Water: return 8;
+        case Items::Weird_Substance: return 9;
+        case Items::Wood: return 10;
+    }
+    std::cout << "idItems: unknown item" << std::endl;
+    exit(-1);
+}
+
+const char* reprItems(Items item) {
+    switch (item) {
+        case Items::Bone: return "Items.Bone";
+        case Items::Cactus: return "Items.Cactus";
+        case Items::Carrot: return "Items.Carrot";
+        case Items::Fertilizer: return "Items.Fertilizer";
+        case Items::Gold: return "Items.Gold";
+        case Items::Hay: return "Items.Hay";
+        case Items::Power: return "Items.Power";
+        case Items::Pumpkin: return "Items.Pumpkin";
+        case Items::Water: return "Items.Water";
+        case Items::Weird_Substance: return "Items.Weird_Substance";
+        case Items::Wood: return "Items.Wood";
+    }
+    std::cout << "reprItems: unknown item" << std::endl;
+    exit(-1);
+}
 
 
 

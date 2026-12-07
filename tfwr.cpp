@@ -192,7 +192,10 @@ class Runtime {
 
     double secsToTicks(double secs);
 
+    bool func_change_item(Items item, int delta);
     Entities func_get_entity_type();
+    double func_get_growth_percent();
+    bool func_can_harvest();
     Grounds func_get_ground_type();
     void func_set_entity_type(Entities);
     void func_set_ground_type(Grounds);
@@ -334,6 +337,21 @@ class Runtime {
                         }
                         bool ok = func_plant(v.valueEntities);
                         charge(ok ? 200 : 1);
+                    }
+                    else if (strcmp(op.dataStr, "harvest") == 0) {
+                        Entities e = func_get_entity_type();
+                        if (e == Entities::Empty) {
+                            charge(1);
+                        } else {
+                            bool ok = func_can_harvest();
+                            if (ok) {
+                                if (e == Entities::Grass) {
+                                    func_change_item(Items::Hay, 1);
+                                }
+                            }
+                            charge(200);
+                        }
+                        func_set_entity_type(Entities::Empty);
                     }
                     else {
                         std::cout << "Unknown internal called: " << op.dataStr << std::endl;
@@ -520,8 +538,26 @@ class Global {
     }
 };
 
+bool Runtime::func_change_item(Items item, int delta) {
+    int idx = idItems(item);
+    if (global->items[idx] + delta < 0) return false;
+    global->items[idx] += delta;
+    std::cout << "[Game] Changed " << reprItems(item) << " by " << delta << std::endl;
+    return true;
+}
+
 Entities Runtime::func_get_entity_type() {
     return global->farm[posY][posX];
+}
+
+double Runtime::func_get_growth_percent() {
+    if (global->baseGrowthDuration[posY][posX] == 0) return 0;
+    return global->growth[posY][posX] / global->baseGrowthDuration[posY][posX];
+}
+
+bool Runtime::func_can_harvest() {
+    double growthPercent = func_get_growth_percent();
+    return abs(growthPercent - 1) < 1e-6;
 }
 
 Grounds Runtime::func_get_ground_type() {
@@ -934,10 +970,14 @@ int main() {
     Node* program = stmt(call_internal("print", num(0)));
     program
         ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
-        ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
         // ->then(stmt(call_internal("till")))
         ->then(stmt(call_internal("plant", val(Value(Entities::Grass)))))
+        ->then(stmt(call_internal("harvest")))
+        ->then(stmt(call_internal("plant", val(Value(Entities::Grass)))))
+        ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
         ->then(stmt(call_internal("sleep", num(400 * 6))))
+        ->then(stmt(call_internal("harvest")))
+        ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
         // ->then(stmt(call_internal("print", call_internal(""))))
     ;
 
