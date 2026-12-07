@@ -184,6 +184,12 @@ enum class OpType {
     GT,
     GE,
 
+    LAND,
+    LOR,
+
+    NEG,
+    LNOT,
+
     JUMP,
     JUMP_BY,
     JUMP_IF_FALSE,

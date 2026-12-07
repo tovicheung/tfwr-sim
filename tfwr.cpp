@@ -9,6 +9,7 @@ bool CONFIG_VERBOSE = true;
 enum InstructionType {
     Literal,
     BinaryOp,
+    UnaryOp,
     Assignment,
     Lookup,
     FuncCallInternal,
@@ -340,16 +341,13 @@ class Runtime {
                 case OpType::POP:
                     stack.pop();
                     break;
-                case OpType::ADD: {
+                case OpType::ADD:
+                case OpType::SUB:
+                case OpType::EQ:
+                {
                     Value v1 = stack.pop();
                     Value v2 = stack.pop();
-                    stack.push(v1.binaryOp('+', v2));
-                    break;
-                }
-                case OpType::EQ: {
-                    Value v1 = stack.pop();
-                    Value v2 = stack.pop();
-                    stack.push(v1.binaryOp('=', v2));
+                    stack.push(v1.binaryOp(op.type, v2));
                     break;
                 }
                 case OpType::GET:
@@ -737,8 +735,22 @@ class Node {
                 else if (dataChar == '-') type = OpType::SUB;
                 else if (dataChar == '*') type = OpType::MUL;
                 else if (dataChar == '=') type = OpType::EQ;
+                else if (dataChar == '!') type = OpType::NE;
+                else if (dataChar == 'a') type = OpType::LAND;
+                else if (dataChar == 'o') type = OpType::LOR;
                 else {
-                    std::cout << "Unknown dataChar " << dataChar << std::endl;
+                    std::cout << "Unknown binaryOp dataChar " << dataChar << std::endl;
+                    std::exit(-1);
+                }
+                ptrAppend(ptr, op(type));
+            } else if (itype == UnaryOp) {
+                EXPECTa(inner);
+                inner->genOps(ptr);
+                OpType type;
+                if (dataChar == '-') type = OpType::NEG;
+                else if (dataChar == 'n') type = OpType::LNOT;
+                else {
+                    std::cout << "Unknown unaryOp dataChar " << dataChar << std::endl;
                     std::exit(-1);
                 }
                 ptrAppend(ptr, op(type));
@@ -884,6 +896,19 @@ defBinary(add, +)
 defBinary(sub, -)
 defBinary(mul, *)
 defBinary(eq, =)
+defBinary(ne, !)
+defBinary(logic_and, a)
+defBinary(logic_or, o)
+
+#define defUnary(name, op) Node* name(Node* inner) { \
+    Node* node = new Node { Expression, UnaryOp }; \
+    node->dataChar = (#op[0]); \
+    node->inner = inner; \
+    return node; \
+}
+
+defUnary(logic_not, n)
+defUnary(neg, -)
 
 Node* get(const char* name) {
     Node* node = new Node { Expression, Lookup };
