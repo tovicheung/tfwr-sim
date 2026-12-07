@@ -192,7 +192,8 @@ enum class OpType {
 
     JUMP,
     JUMP_BY,
-    JUMP_IF_FALSE,
+    JUMP_BY_IF_TRUE,
+    JUMP_BY_IF_FALSE,
 
     PUSH_FUNC_ADDR,
 

@@ -54,6 +54,7 @@ class Value {
         }
         _unaryNatural(OpType::NEG, -, Int);
         _unaryNatural(OpType::NEG, -, Double);
+        return UNKNOWN;
     }
 
     Value binaryOp(OpType op, Value other) {

@@ -16,6 +16,7 @@ enum InstructionType {
     FuncCall,
 
     FuncDef,
+    If,
 
     Expr,
 };
@@ -47,7 +48,7 @@ struct Op {
             opcase(SET) opcase(ADD) opcase(SUB) 
             opcase(MUL) opcase(EQ) opcase(NE) 
             opcase(LT) opcase(LE) opcase(GT) 
-            opcase(GE) opcase(JUMP) opcase(JUMP_BY) opcase(JUMP_IF_FALSE) 
+            opcase(GE) opcase(JUMP) opcase(JUMP_BY) opcase(JUMP_BY_IF_TRUE) opcase(JUMP_BY_IF_FALSE) 
             opcase(PUSH_FUNC_ADDR) opcase(CALL_INTERNAL) opcase(CALL) opcase(RET)
             opcase(START) opcase(STOP) opcase(SECTION_BEGIN) opcase(SECTION_END)
         }
@@ -290,6 +291,10 @@ class Runtime {
             }
             charge(200);
         }
+        else if (strcmp(name, "can_harvest") == 0) {
+            charge(1);
+            stack.push(Value(func_can_harvest()));
+        }
         else {
             std::cout << "Unknown internal called: " << name << std::endl;
             exit(-1);
@@ -335,6 +340,26 @@ class Runtime {
                     ip += op.dataInt;
                     needStep = false;
                     break;
+                case OpType::JUMP_BY_IF_TRUE: {
+                    Value v = stack.pop();
+                    if (v.truth()) {
+                        ip += op.dataInt;
+                        needStep = false;
+                    } else {
+                        stack.push(v);
+                    }
+                    break;
+                }
+                case OpType::JUMP_BY_IF_FALSE: {
+                    Value v = stack.pop();
+                    if (!v.truth()) {
+                        ip += op.dataInt;
+                        needStep = false;
+                    } else {
+                        stack.push(v);
+                    }
+                    break;
+                }
                 case OpType::PUSH:
                     stack.push(op.value);
                     break;
@@ -671,6 +696,12 @@ inline Op op(OpType type) {
     return { type };
 }
 
+inline Op op(OpType type, unsigned long long dataInt) {
+    Op op = { type };
+    op.dataInt = dataInt;
+    return op;
+}
+
 inline Op op(OpType type, const char* dataStr) {
     Op op = { type };
     op.dataStr = dataStr;
@@ -813,6 +844,33 @@ class Node {
                 ptrAppend(ptr, op(OpType::RET)); // temp
                 unsigned long long dx = begin->getLength();
                 begin->op.dataInt = dx;
+            } else if (itype == If) {
+                inner->genOps(ptr);
+                if (child2 == nullptr) {
+                    ptrAppend(ptr, op(OpType::JUMP_BY_IF_TRUE));
+                    OpNode* begin = ptr;
+                    child1->genOps(ptr);
+                    unsigned long long dx = begin->getLength();
+                    begin->op.dataInt = dx;
+                } else {
+                    ptrAppend(ptr, op(OpType::JUMP_BY_IF_TRUE, 2));
+                    ptrAppend(ptr, op(OpType::JUMP_BY_IF_FALSE));
+                    OpNode* begin = ptr;
+                    child1->genOps(ptr);
+
+                    // end of true branch
+                    ptrAppend(ptr, op(OpType::JUMP_BY));
+                    OpNode* begin2 = ptr;
+
+                    // start of false branch
+                    unsigned long long dx1 = begin->getLength();
+                    begin->op.dataInt = dx1;
+
+                    child2->genOps(ptr);
+                    unsigned long long dx2 = begin2->getLength();
+                    begin2->op.dataInt = dx2;
+
+                }
             }
             if (next != nullptr) {
                 next->genOps(ptr);
@@ -967,6 +1025,14 @@ Node* stmt(Node* inner) {
     return node;
 }
 
+Node* if_(Node* condition, Node* branchTrue, Node* branchFalse = nullptr) {
+    Node* node = new Node { Instruction, If };
+    node->inner = condition;
+    node->child1 = branchTrue;
+    node->child2 = branchFalse;
+    return node;
+}
+
 int main() {
     // test(concurrency)
     // Node* func = stmt(call_internal("print", num(2)));
@@ -1001,8 +1067,13 @@ int main() {
     // ;
 
     // test(controlflow)
-    Node* program = stmt(call_internal("print", val(Value(123))));
-    
+    Node* program = stmt(call_internal("print", eq(num(67), num(68))));
+    program->then(if_(
+        ne(call_internal("can_harvest"), val(Value(true))),
+        if_(lt(num(9), num(10)), stmt(call_internal("print", num(77777)))),
+        stmt(call_internal("print", num(99999)))
+    ));
+
 
     std::cout << "Calling genOps\n";
     OpNode* ops = new OpNode;
@@ -1019,7 +1090,7 @@ int main() {
         std::cout << i << ' ' << arr[i] << '\n';
     }
 
-    CONFIG_VERBOSE = false;
+    CONFIG_VERBOSE = true;
     std::cout << "\n\nExecution begin\n";
     
     Global* global = new Global(arr);
