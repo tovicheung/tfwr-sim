@@ -1224,7 +1224,9 @@ int main() {
     std::cout << "\n\nExecution begin\n";
     
     Global* global = new Global(arr);
+    std::cout << "\x1b[?1049h";
     global->run();
+    std::cout << "\x1b[?1049l";
 
     std::cout << "Execution ended, ticks = " << global->ticks << std::endl;
     
