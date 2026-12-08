@@ -1,4 +1,27 @@
+#include <array>
 #include <iostream>
+#include <random>
+
+
+std::random_device rd;
+std::mt19937 gen(rd());
+
+double rand(double a, double b) {
+    std::uniform_real_distribution<double> dist(a, b);
+    return dist(gen);
+}
+
+double randWithMean(double a, double b, double mean) {
+    double mode = 3.0 * mean - a - b;
+    std::array<double, 3> intervals{a, mode, b};
+    std::array<double, 3> weights{0.0, 1.0, 0.0}; // Peaks at 'mode', 0 at ends
+
+    std::piecewise_linear_distribution<double> dist(
+        intervals.begin(), intervals.end(), weights.begin()
+    );
+
+    return dist(gen);
+}
 
 enum class Grounds { Grassland, Soil };
 
@@ -58,6 +81,19 @@ bool entityIsPlantable(Entities e, Grounds g) {
     return false;
 }
 
+double genEntityGrowthDuration(Entities e) {
+    switch (e) {
+        case Entities::Grass: return 0.5;
+        case Entities::Bush: return rand(3.2, 4.8);
+        case Entities::Carrot: return rand(4.8, 7.2);
+        case Entities::Tree: return rand(5.6, 8.4);
+        case Entities::Pumpkin: return randWithMean(0.2, 3.8, 2.0);
+        case Entities::Cactus: return 1.0;
+        case Entities::Sunflower: return rand(5.6, 8.4);
+        case Entities::Dinosaur: return rand(0.18, 0.22);
+    }
+    return 0;
+}
 
 const char* reprEntities(Entities e) {
     if (e == Entities::Empty) return "Entities.Empty";

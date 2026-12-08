@@ -3,6 +3,16 @@
 // #include "enums.cpp"
 #include "value.cpp"
 
+#include <chrono>
+#include <thread>
+
+uint64_t getTime() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()
+    ).count();
+}
+
+
 
 bool CONFIG_VERBOSE = true;
 
@@ -455,13 +465,15 @@ class Global {
     Entities farm[MAX_WORLD_SIZE][MAX_WORLD_SIZE];
     Grounds ground[MAX_WORLD_SIZE][MAX_WORLD_SIZE];
     int measurement[MAX_WORLD_SIZE][MAX_WORLD_SIZE]; // TODO: measure() on apples can give (x, y)
-    double baseGrowthDuration[MAX_WORLD_SIZE][MAX_WORLD_SIZE];
-    double growth[MAX_WORLD_SIZE][MAX_WORLD_SIZE];
+    double baseGrowthDuration[MAX_WORLD_SIZE][MAX_WORLD_SIZE]; // unit: simulated seconds
+    double growth[MAX_WORLD_SIZE][MAX_WORLD_SIZE]; // unit: simulated seconds
     unsigned long long items[NUM_ITEMS];
-    int worldSize = MAX_WORLD_SIZE;
+    int worldSize = 4;
 
-    int ticksPerSec = 400;
+    int ticksPerSec = 400; // unit: ticks per simulated seconds
     // scaled up by speed upgrade/sunflower, so that drone actions are faster but crops still have fixed base grow duration
+
+    int visTicksPerSec = 400; // unit ticks per real seconds
 
     RuntimeNode* runtimes;
 
@@ -469,28 +481,28 @@ class Global {
     Op* ops;
 
     Global(Op* ops) {
-        for (int i = 0; i < 32; i++) {
-            for (int j = 0; j < 32; j++) {
+        for (int i = 0; i < MAX_WORLD_SIZE; i++) {
+            for (int j = 0; j < MAX_WORLD_SIZE; j++) {
                 farm[i][j] = Entities::Grass;
             }
         }
-        for (int i = 0; i < 32; i++) {
-            for (int j = 0; j < 32; j++) {
+        for (int i = 0; i < MAX_WORLD_SIZE; i++) {
+            for (int j = 0; j < MAX_WORLD_SIZE; j++) {
                 ground[i][j] = Grounds::Grassland;
             }
         }
-        for (int i = 0; i < 32; i++) {
-            for (int j = 0; j < 32; j++) {
+        for (int i = 0; i < MAX_WORLD_SIZE; i++) {
+            for (int j = 0; j < MAX_WORLD_SIZE; j++) {
                 measurement[i][j] = 0;
             }
         }
-        for (int i = 0; i < 32; i++) {
-            for (int j = 0; j < 32; j++) {
+        for (int i = 0; i < MAX_WORLD_SIZE; i++) {
+            for (int j = 0; j < MAX_WORLD_SIZE; j++) {
                 baseGrowthDuration[i][j] = 1;
             }
         }
-        for (int i = 0; i < 32; i++) {
-            for (int j = 0; j < 32; j++) {
+        for (int i = 0; i < MAX_WORLD_SIZE; i++) {
+            for (int j = 0; j < MAX_WORLD_SIZE; j++) {
                 growth[i][j] = 1;
             }
         }
@@ -537,12 +549,13 @@ class Global {
 
     void print() {
         std::cout << "\033[H";
-        for (int y = MAX_WORLD_SIZE - 1; y >= 0; y--) {
-            for (int x = 0; x < MAX_WORLD_SIZE; x++) {
+        for (int y = worldSize - 1; y >= 0; y--) {
+            for (int x = 0; x < worldSize; x++) {
                 printCell(x, y);
             }
             std::cout << '\n';
         }
+        std::cout << std::flush; // stream sync disabled, so need manual flush
     }
 
     Value run() {
@@ -551,8 +564,10 @@ class Global {
             std::cout << "Global has existing runtimes already\n";
             exit(-1);
         }
-        spawnRuntime(0);
+        spawnRuntime(0, 0, 0);
         unsigned long long nextPrint = 0;
+        auto startTime = std::chrono::steady_clock::now();
+        auto msPerTick = std::chrono::microseconds(static_cast<int>(1 / (static_cast<double>(visTicksPerSec) / 1000 / 1000)));
         while (runtimes != nullptr) {
             // std::cout << "[Global] Running tick " << ticks << '\n';
             RuntimeNode* node = runtimes;
@@ -586,29 +601,37 @@ class Global {
                                 growth[i][j] = baseGrowthDuration[i][j];
                             }
 
-                            if (growth[i][j] == baseGrowthDuration[i][j]) {
+                            if (CONFIG_VERBOSE && growth[i][j] == baseGrowthDuration[i][j]) {
                                 std::cout << "[Global] Finished growing at " << i << ' ' << j << '\n';
                             }
                         }
+                    } else if (farm[i][j] == Entities::Empty && ground[i][j] == Grounds::Grassland) {
+                        farm[i][j] = Entities::Grass;
+                        baseGrowthDuration[i][j] = genEntityGrowthDuration(Entities::Grass);
+                        growth[i][j] = 0;
                     }
                 }
             }
 
             if (ticks >= nextPrint) {
-                // print();
+                print();
                 nextPrint += 200;
             }
 
             ticks++;
+
+            std::this_thread::sleep_until(startTime + ticks * msPerTick);
         }
         return UNKNOWN;
     }
 
-    void spawnRuntime(unsigned long long p) {
+    void spawnRuntime(unsigned long long p, int posX, int posY) {
         Runtime* newRuntime = new Runtime;
         newRuntime->global = this;
         newRuntime->ip = p;
         newRuntime->ops = ops;
+        newRuntime->posX = posX;
+        newRuntime->posY = posY;
 
         std::cout << "[SYS] Spawned runtime " << newRuntime << std::endl;
 
@@ -661,7 +684,7 @@ bool Runtime::func_change_item(Items item, int delta) {
     // if (global->items[idx] + delta < 0) return false;
     if (delta < 0 && global->items[idx] + delta < global->items[idx]) return false; // overflow
     global->items[idx] += delta;
-    std::cout << "[Game] Changed " << reprItems(item) << " by " << delta << std::endl;
+    if (CONFIG_VERBOSE) std::cout << "[Game] Changed " << reprItems(item) << " by " << delta << std::endl;
     return true;
 }
 
@@ -698,7 +721,7 @@ void Runtime::func_set_ground_type(Grounds g) {
 }
 
 void Runtime::spawnRuntime(unsigned long long ip) {
-    global->spawnRuntime(ip);
+    global->spawnRuntime(ip, posX, posY);
 }
 
 void Runtime::func_move(int dx, int dy) {
@@ -715,8 +738,8 @@ bool Runtime::func_plant(Entities e) {
     }
     // TODO: planting cost
     func_set_entity_type(e);
-    global->baseGrowthDuration[posY][posX] = 5; // temp 5 seconds
-    global->growth[posY][posX] = 0; // temp 5 seconds
+    global->baseGrowthDuration[posY][posX] = genEntityGrowthDuration(e);
+    global->growth[posY][posX] = 0;
     return true;
 }
 
@@ -1165,17 +1188,22 @@ int main() {
     //     ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
     // ;
 
-    // test(controlflow)
-    Node* program = stmt(call_internal("print", call_internal("num_items", val(Value(Items::Hay)))));
-    Node* body = stmt(call_internal("print", call_internal("num_items", val(Value(Items::Hay)))));
-    body->then(stmt(call_internal("harvest")))
-    ->then(stmt(call_internal("plant", val(Value(Entities::Grass)))))
-    ->then(stmt(call_internal("sleep", num(400 * 6))))
+    Node* body = stmt(call_internal("harvest")); // 200 ticks
+    // ->then(stmt(call_internal("plant", val(Value(Entities::Grass))))) // 200 ticks
+    body->then(stmt(call_internal("move", val(Value(Direction::East)))))
     ;
-    program->then(while_(lt(call_internal("num_items", val(Value(Items::Hay))), num(10)), body))
-    ->then(stmt(call_internal("print", num(999))))
-    ->then(stmt(call_internal("print", call_internal("num_items", val(Value(Items::Hay))))));
 
+    Node* program = def("process", 0, {}, while_(lt(call_internal("num_items", val(Value(Items::Hay))), num(20)), body));
+
+    program
+    ->then(stmt(call_internal("spawn_drone", get("process"))))
+    ->then(stmt(call_internal("move", val(Value(Direction::North)))))
+    ->then(stmt(call_internal("spawn_drone", get("process"))))
+    ->then(stmt(call_internal("move", val(Value(Direction::North)))))
+    ->then(stmt(call_internal("spawn_drone", get("process"))))
+    ->then(stmt(call_internal("move", val(Value(Direction::North)))))
+    ->then(stmt(call_internal("spawn_drone", get("process"))))
+    ;
 
     std::cout << "Calling genOps\n";
     OpNode* ops = new OpNode;
