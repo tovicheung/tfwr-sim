@@ -17,6 +17,8 @@ enum InstructionType {
 
     FuncDef,
     If,
+    While,
+    // For, // TODO: iterator pattern
 
     Expr,
 };
@@ -48,7 +50,7 @@ struct Op {
             opcase(SET) opcase(ADD) opcase(SUB) 
             opcase(MUL) opcase(EQ) opcase(NE) 
             opcase(LT) opcase(LE) opcase(GT) 
-            opcase(GE) opcase(JUMP) opcase(JUMP_BY) opcase(JUMP_BY_IF_TRUE) opcase(JUMP_BY_IF_FALSE) 
+            opcase(GE) opcase(JUMP) opcase(JUMP_BY) opcase(JUMP_BY_REV) opcase(JUMP_BY_IF_TRUE) opcase(JUMP_BY_IF_FALSE) 
             opcase(PUSH_FUNC_ADDR) opcase(CALL_INTERNAL) opcase(CALL) opcase(RET)
             opcase(START) opcase(STOP) opcase(SECTION_BEGIN) opcase(SECTION_END)
         }
@@ -342,6 +344,10 @@ class Runtime {
                     ip += op.dataInt;
                     needStep = false;
                     break;
+                case OpType::JUMP_BY_REV:
+                    ip -= op.dataInt;
+                    needStep = false;
+                    break;
                 case OpType::JUMP_BY_IF_TRUE: {
                     Value v = stack.pop();
                     if (v.truth()) {
@@ -456,7 +462,7 @@ class Global {
     Global(Op* ops) {
         for (int i = 0; i < 32; i++) {
             for (int j = 0; j < 32; j++) {
-                farm[i][j] = Entities::Empty;
+                farm[i][j] = Entities::Grass;
             }
         }
         for (int i = 0; i < 32; i++) {
@@ -471,12 +477,12 @@ class Global {
         }
         for (int i = 0; i < 32; i++) {
             for (int j = 0; j < 32; j++) {
-                baseGrowthDuration[i][j] = 0;
+                baseGrowthDuration[i][j] = 1;
             }
         }
         for (int i = 0; i < 32; i++) {
             for (int j = 0; j < 32; j++) {
-                growth[i][j] = 0;
+                growth[i][j] = 1;
             }
         }
 
@@ -890,6 +896,17 @@ class Node {
                     begin2->op.dataInt = dx2;
 
                 }
+            } else if (itype == While) {
+                OpNode* beforeCondition = ptr;
+                inner->genOps(ptr);
+                ptrAppend(ptr, op(OpType::JUMP_BY_IF_FALSE));
+                OpNode* beforeBody = ptr;
+                child1->genOps(ptr);
+                ptrAppend(ptr, op(OpType::JUMP_BY_REV));
+                OpNode* afterBody = ptr;
+                
+                afterBody->op.dataInt = beforeCondition->getLength() - 2;
+                beforeBody->op.dataInt = beforeBody->getLength();
             }
             if (next != nullptr) {
                 next->genOps(ptr);
@@ -1052,6 +1069,13 @@ Node* if_(Node* condition, Node* branchTrue, Node* branchFalse = nullptr) {
     return node;
 }
 
+Node* while_(Node* condition, Node* body) {
+    Node* node = new Node { Instruction, While };
+    node->inner = condition;
+    node->child1 = body;
+    return node;
+}
+
 int main() {
     // test(concurrency)
     // Node* func = stmt(call_internal("print", num(2)));
@@ -1086,12 +1110,11 @@ int main() {
     // ;
 
     // test(controlflow)
-    Node* program = stmt(call_internal("print", eq(num(67), num(68))));
-    program->then(if_(
-        ne(call_internal("can_harvest"), val(Value(true))),
-        if_(lt(num(9), num(10)), stmt(call_internal("print", num(77777)))),
-        stmt(call_internal("print", num(99999)))
-    ));
+    Node* program = set("i", num(0));
+    Node* body = stmt(call_internal("print", get("i")));
+    body->then(set("i", add(num(1), get("i"))));
+    program->then(while_(gt(get("i"), num(9)), body))
+    ->then(stmt(call_internal("print", num(999))));
 
 
     std::cout << "Calling genOps\n";

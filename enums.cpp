@@ -192,6 +192,7 @@ enum class OpType {
 
     JUMP,
     JUMP_BY,
+    JUMP_BY_REV,
     JUMP_BY_IF_TRUE,
     JUMP_BY_IF_FALSE,
 
