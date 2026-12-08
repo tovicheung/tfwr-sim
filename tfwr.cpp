@@ -151,14 +151,14 @@ class Global;
 
 
 class Runtime {
-    int posX = 0;
-    int posY = 0;
 
     // STNode* symbolTable;
     CallFrame* callFrame;
     unsigned long long ticks = 0;
 
     public:
+    int posX = 0;
+    int posY = 0;
     Global* global;
 
     Op* ops;
@@ -196,6 +196,7 @@ class Runtime {
 
     double secsToTicks(double secs);
 
+    unsigned long long func_get_item(Items item);
     bool func_change_item(Items item, int delta);
     Entities func_get_entity_type();
     double func_get_growth_percent();
@@ -233,6 +234,14 @@ class Runtime {
             if (dur.valueInt > 0) {
                 ticks += dur.valueInt;
             }
+        }
+        else if (strcmp(name, "num_items") == 0) {
+            Value v = stack.pop();
+            if (v.type != ValueType::Items) {
+                std::cout << "num_items() expected an item" << std::endl;
+            }
+            stack.push(Value(static_cast<long long>(func_get_item(v.valueItems))));
+            charge(1);
         }
         else if (strcmp(name, "get_entity_type") == 0) {
             Entities e = func_get_entity_type();
@@ -487,7 +496,7 @@ class Global {
         }
 
         for (int i = 0; i < NUM_ITEMS; i++) {
-            items[i] = 100;
+            items[i] = 0;
         }
 
         this->ops = ops;
@@ -503,12 +512,47 @@ class Global {
         }
     }
 
+    bool hasDrone(int x, int y) {
+        RuntimeNode* node = runtimes;
+        while (node != nullptr) {
+            if (node->runtime->posX == x && node->runtime->posY == y) {
+                return true;
+            }
+            node = node->next;
+        }
+        return false;
+    }
+
+    void printCell(int x, int y) {
+        const char* bg = "";
+        switch (farm[y][x]) {
+            case Entities::Grass: bg = "\033[42m"; break;
+        }
+        char char1 = ' ';
+        if (hasDrone(x, y)) char1 = '>';
+        char char2 = ' ';
+        if (growth[x][y] < baseGrowthDuration[x][y]) char2 = '@';
+        std::cout << bg << char1 << char2 << "\033[m";
+    }
+
+    void print() {
+        std::cout << "\033[H";
+        for (int y = MAX_WORLD_SIZE - 1; y >= 0; y--) {
+            for (int x = 0; x < MAX_WORLD_SIZE; x++) {
+                printCell(x, y);
+            }
+            std::cout << '\n';
+        }
+    }
+
     Value run() {
+        // std::cout << "\033c";
         if (runtimes != nullptr) {
             std::cout << "Global has existing runtimes already\n";
             exit(-1);
         }
         spawnRuntime(0);
+        unsigned long long nextPrint = 0;
         while (runtimes != nullptr) {
             // std::cout << "[Global] Running tick " << ticks << '\n';
             RuntimeNode* node = runtimes;
@@ -548,6 +592,11 @@ class Global {
                         }
                     }
                 }
+            }
+
+            if (ticks >= nextPrint) {
+                // print();
+                nextPrint += 200;
             }
 
             ticks++;
@@ -602,6 +651,10 @@ class Global {
         std::cout << "[ERROR] Attempt to kill runtime that is not registered" << std::endl;
     }
 };
+
+unsigned long long Runtime::func_get_item(Items item) {
+    return global->items[idItems(item)];
+}
 
 bool Runtime::func_change_item(Items item, int delta) {
     int idx = idItems(item);
@@ -660,6 +713,7 @@ bool Runtime::func_plant(Entities e) {
     if (cur != Entities::Empty && cur != Entities::Dead_Pumpkin) {
         return false;
     }
+    // TODO: planting cost
     func_set_entity_type(e);
     global->baseGrowthDuration[posY][posX] = 5; // temp 5 seconds
     global->growth[posY][posX] = 0; // temp 5 seconds
@@ -964,7 +1018,7 @@ Node* val(Value value) {
     return node;
 }
 
-Node* num(int x) {
+Node* num(long long x) {
     Node* node = new Node { Expression, Literal };
     node->dataValue = Value { x };
     return node;
@@ -1077,6 +1131,8 @@ Node* while_(Node* condition, Node* body) {
 }
 
 int main() {
+    std::ios_base::sync_with_stdio(false);
+    std::cin.tie(nullptr);
     // test(concurrency)
     // Node* func = stmt(call_internal("print", num(2)));
     // func->then(stmt(call_internal("sleep", num(400))))
@@ -1110,11 +1166,15 @@ int main() {
     // ;
 
     // test(controlflow)
-    Node* program = set("i", num(0));
-    Node* body = stmt(call_internal("print", get("i")));
-    body->then(set("i", add(num(1), get("i"))));
-    program->then(while_(gt(get("i"), num(9)), body))
-    ->then(stmt(call_internal("print", num(999))));
+    Node* program = stmt(call_internal("print", call_internal("num_items", val(Value(Items::Hay)))));
+    Node* body = stmt(call_internal("print", call_internal("num_items", val(Value(Items::Hay)))));
+    body->then(stmt(call_internal("harvest")))
+    ->then(stmt(call_internal("plant", val(Value(Entities::Grass)))))
+    ->then(stmt(call_internal("sleep", num(400 * 6))))
+    ;
+    program->then(while_(lt(call_internal("num_items", val(Value(Items::Hay))), num(10)), body))
+    ->then(stmt(call_internal("print", num(999))))
+    ->then(stmt(call_internal("print", call_internal("num_items", val(Value(Items::Hay))))));
 
 
     std::cout << "Calling genOps\n";
@@ -1132,7 +1192,7 @@ int main() {
         std::cout << i << ' ' << arr[i] << '\n';
     }
 
-    CONFIG_VERBOSE = true;
+    CONFIG_VERBOSE = false;
     std::cout << "\n\nExecution begin\n";
     
     Global* global = new Global(arr);

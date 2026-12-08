@@ -1,7 +1,7 @@
 #include <iostream>
 #include "enums.cpp"
 
-enum class ValueType { Bool, Int, Double, Func, Unknown, None, Entities, Grounds, Direction };
+enum class ValueType { Bool, Int, Double, Func, Unknown, None, Entities, Grounds, Items, Direction };
 
 #define UNKNOWN Value { }
 #define FALSE Value { false }
@@ -17,20 +17,23 @@ class Value {
     public:
     ValueType type;
     bool valueBool;
-    int valueInt;
+    long long valueInt;
     double valueDouble;
     unsigned long long valueFunc; // addr in instruction list
     Entities valueEntities;
     Grounds valueGrounds;
+    Items valueItems;
     Direction valueDirection;
 
     Value() { type = ValueType::Unknown; }
     Value(bool value) { type = ValueType::Bool; valueBool = value; }
     Value(int value) { type = ValueType::Int; valueInt = value; }
+    Value(long long value) { type = ValueType::Int; valueInt = value; }
     Value(double value) { type = ValueType::Double; valueDouble = value; }
     Value(unsigned long long value) { type = ValueType::Func; valueFunc = value; }
     Value(Entities value) { type = ValueType::Entities; valueEntities = value; }
     Value(Grounds value) { type = ValueType::Grounds; valueGrounds = value; }
+    Value(Items value) { type = ValueType::Items; valueItems = value; }
     Value(Direction value) { type = ValueType::Direction; valueDirection = value; }
 
     ValueType getType() const { return type; }
@@ -41,7 +44,7 @@ class Value {
             case ValueType::Bool: return valueBool;
             case ValueType::Int: return valueDouble != 0;
             case ValueType::Double: return valueInt != 0;
-            case ValueType::Entities: case ValueType::Grounds: case ValueType::Direction: return true;
+            case ValueType::Entities: case ValueType::Grounds: case ValueType::Items: case ValueType::Direction: return true;
         }
         return false;
     }
@@ -110,6 +113,9 @@ class Value {
                 break;
             case ValueType::Grounds:
                 os << reprGrounds(value.valueGrounds);
+                break;
+            case ValueType::Items:
+                os << reprItems(value.valueItems);
                 break;
             case ValueType::Direction:
                 os << reprDirection(value.valueDirection);
