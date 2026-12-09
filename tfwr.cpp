@@ -4,6 +4,7 @@
 #include "value.cpp"
 
 #include <chrono>
+#include <string>
 #include <thread>
 
 uint64_t getTime() {
@@ -159,6 +160,11 @@ struct CallFrame {
 
 class Global;
 
+#define ExpectArgType(funcName, argPos, expectedType, gotType) if (expectedType != gotType) { \
+    global_set_error(std::string("TypeError: ") + funcName + "() argument #" + #argPos + " expected type '" + nameOfType(expectedType) + "', got '" + nameOfType(gotType) + "'"); \
+    return; \
+}
+
 
 class Runtime {
 
@@ -206,6 +212,9 @@ class Runtime {
 
     double secsToTicks(double secs);
 
+    bool global_has_error();
+    void global_set_error(std::string s);
+
     unsigned long long func_get_item(Items item);
     bool func_change_item(Items item, int delta);
     Entities func_get_entity_type();
@@ -236,20 +245,20 @@ class Runtime {
         else if (strcmp(name, "spawn_drone") == 0) {
             // no args for now
             Value func = stack.pop();
+            ExpectArgType("plant", 1, ValueType::Func, func.type)
             spawnRuntime(func.valueFunc);
             charge(200);
         }
         else if (strcmp(name, "sleep") == 0) {
             Value dur = stack.pop();
+            ExpectArgType("plant", 1, ValueType::Int, dur.type)
             if (dur.valueInt > 0) {
                 ticks += dur.valueInt;
             }
         }
         else if (strcmp(name, "num_items") == 0) {
             Value v = stack.pop();
-            if (v.type != ValueType::Items) {
-                std::cout << "num_items() expected an item" << std::endl;
-            }
+            ExpectArgType("num_items", 1, ValueType::Items, v.type)
             stack.push(Value(static_cast<long long>(func_get_item(v.valueItems))));
             charge(1);
         }
@@ -272,9 +281,7 @@ class Runtime {
         }
         else if (strcmp(name, "move") == 0) {
             Value v = stack.pop();
-            if (v.type != ValueType::Direction) {
-                std::cout << "move() expected a direction" << std::endl;
-            }
+            ExpectArgType("move", 1, ValueType::Direction, v.type)
             Direction d = v.valueDirection;
             func_move(
                 (d == Direction::East ? 1 : (d == Direction::West ? -1 : 0)),
@@ -292,10 +299,7 @@ class Runtime {
         }
         else if (strcmp(name, "plant") == 0) {
             Value v = stack.pop();
-            if (v.type != ValueType::Entities) {
-                std::cout << "plant(): expected a Entity" << std::endl;
-                exit(-1);
-            }
+            ExpectArgType("plant", 1, ValueType::Entities, v.type)
             bool ok = func_plant(v.valueEntities);
             charge(ok ? 200 : 1);
         }
@@ -407,7 +411,11 @@ class Runtime {
                 {
                     Value right = stack.pop();
                     Value left = stack.pop();
-                    stack.push(left.binaryOp(op.type, right));
+                    Value result = left.binaryOp(op.type, right);
+                    if (result.type == ValueType::Unknown) {
+                        global_set_error(std::string("Operation '") + getOpTypeRepr(op.type) + "' not defined between types '" + nameOfType(left.type) + "' and '" + nameOfType(right.type) + "'");
+                    }
+                    stack.push(result);
                     break;
                 }
                 case OpType::NEG:
@@ -427,6 +435,8 @@ class Runtime {
                     callInternal(op.dataStr);
                     break;
             }
+
+            if (global_has_error()) return;
 
             if (needStep) ip++;
 
@@ -468,7 +478,7 @@ class Global {
     double baseGrowthDuration[MAX_WORLD_SIZE][MAX_WORLD_SIZE]; // unit: simulated seconds
     double growth[MAX_WORLD_SIZE][MAX_WORLD_SIZE]; // unit: simulated seconds
     unsigned long long items[NUM_ITEMS];
-    int worldSize = 4;
+    int worldSize = 8;
 
     int ticksPerSec = 400; // unit: ticks per simulated seconds
     // scaled up by speed upgrade/sunflower, so that drone actions are faster but crops still have fixed base grow duration
@@ -479,6 +489,8 @@ class Global {
 
     unsigned long long ticks = 0;
     Op* ops;
+
+    std::string errorMsg;
 
     Global(Op* ops) {
         for (int i = 0; i < MAX_WORLD_SIZE; i++) {
@@ -558,7 +570,7 @@ class Global {
         std::cout << std::flush; // stream sync disabled, so need manual flush
     }
 
-    Value run() {
+    void run() {
         // std::cout << "\033c";
         if (runtimes != nullptr) {
             std::cout << "Global has existing runtimes already\n";
@@ -570,13 +582,30 @@ class Global {
         auto msPerTick = std::chrono::microseconds(static_cast<int>(1 / (static_cast<double>(visTicksPerSec) / 1000 / 1000)));
         while (runtimes != nullptr) {
             // std::cout << "[Global] Running tick " << ticks << '\n';
-            RuntimeNode* node = runtimes;
-            while (node != nullptr) {
-                if (node->nextTick == ticks) {
-                    node->runStep();
+            bool die = false;
+            {
+                RuntimeNode* node = runtimes;
+                while (node != nullptr) {
+                    if (node->nextTick == ticks) {
+                        node->runStep();
+                        if (!errorMsg.empty()) {
+                            std::cerr << "\033[1;31mRuntime " << node->runtime << " raised an exception:\n" << errorMsg << "\033[m" << std::endl;
+                            die = true;
+                            break;
+                        }
+                    }
+                    node = node->next;
                 }
-                node = node->next;
             }
+            if (die) {
+                RuntimeNode* node = runtimes;
+                while (node != nullptr) {
+                    killRuntime(node->runtime);
+                    node = node->next;
+                }
+                return;
+            }
+
             bool done = false;
             while (!done) {
                 done = true;
@@ -622,7 +651,6 @@ class Global {
 
             std::this_thread::sleep_until(startTime + ticks * msPerTick);
         }
-        return UNKNOWN;
     }
 
     void spawnRuntime(unsigned long long p, int posX, int posY) {
@@ -674,6 +702,14 @@ class Global {
         std::cout << "[ERROR] Attempt to kill runtime that is not registered" << std::endl;
     }
 };
+
+bool Runtime::global_has_error() {
+    return !global->errorMsg.empty();
+}
+
+void Runtime::global_set_error(std::string msg) {
+    global->errorMsg = msg;
+}
 
 unsigned long long Runtime::func_get_item(Items item) {
     return global->items[idItems(item)];
@@ -1203,6 +1239,7 @@ int main() {
     ->then(stmt(call_internal("spawn_drone", get("process"))))
     ->then(stmt(call_internal("move", val(Value(Direction::North)))))
     ->then(stmt(call_internal("spawn_drone", get("process"))))
+    ->then(stmt(add(num(123), val(Value(Direction::North)))))
     ;
 
     std::cout << "Calling genOps\n";
@@ -1224,9 +1261,9 @@ int main() {
     std::cout << "\n\nExecution begin\n";
     
     Global* global = new Global(arr);
-    std::cout << "\x1b[?1049h";
+    // std::cout << "\x1b[?1049h";
     global->run();
-    std::cout << "\x1b[?1049l";
+    // std::cout << "\x1b[?1049l";
 
     std::cout << "Execution ended, ticks = " << global->ticks << std::endl;
     

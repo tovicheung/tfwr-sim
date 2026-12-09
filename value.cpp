@@ -3,6 +3,23 @@
 
 enum class ValueType { Bool, Int, Double, Func, Unknown, None, Entities, Grounds, Items, Direction };
 
+const char* nameOfType(ValueType type) {
+    switch (type) {
+        case ValueType::Bool: return "Bool";
+        case ValueType::Int: return "Int";
+        case ValueType::Double: return "Double";
+        case ValueType::Func: return "Func";
+        case ValueType::Unknown: return "Unknown";
+        case ValueType::None: return "None";
+        case ValueType::Entities: return "Entities";
+        case ValueType::Grounds: return "Grounds";
+        case ValueType::Items: return "Items";
+        case ValueType::Direction: return "Direction";
+    }
+    std::cout << "nameOfType: unknown ValueType" << std::endl;
+    exit(-1);
+}
+
 #define UNKNOWN Value { }
 #define FALSE Value { false }
 #define TRUE Value { true }

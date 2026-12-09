@@ -83,7 +83,7 @@ bool entityIsPlantable(Entities e, Grounds g) {
 
 double genEntityGrowthDuration(Entities e) {
     switch (e) {
-        case Entities::Grass: return 0.5;
+        case Entities::Grass: return 2.5;
         case Entities::Bush: return rand(3.2, 4.8);
         case Entities::Carrot: return rand(4.8, 7.2);
         case Entities::Tree: return rand(5.6, 8.4);
@@ -250,3 +250,20 @@ enum class OpType {
 // def my_func(): ...
 // -> PUSH Value(Func, addr) SET my_func
 // my_func() -> GET my_func, CALL
+
+const char* getOpTypeRepr(OpType type) {
+    switch (type) {
+        case OpType::ADD: return "+";
+        case OpType::SUB: return "-";
+        case OpType::MUL: return "*";
+        case OpType::EQ: return "==";
+        case OpType::NE: return "!=";
+        case OpType::LT: return "<";
+        case OpType::LE: return "<=";
+        case OpType::GT: return ">";
+        case OpType::GE: return ">=";
+        case OpType::NEG: return "-";
+    }
+    std::cout << "getOpTypeRepr: unknown op type" << std::endl;
+    exit(-1);
+}
