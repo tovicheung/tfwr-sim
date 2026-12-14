@@ -17,6 +17,7 @@ uint64_t getTime() {
 
 
 bool CONFIG_VERBOSE = true;
+bool CONFIG_VIS = true;
 
 enum InstructionType {
     Literal,
@@ -30,6 +31,7 @@ enum InstructionType {
     FuncDef,
     If,
     While,
+    ForRange,
     // For, // TODO: iterator pattern
 
     Expr,
@@ -652,7 +654,7 @@ class Global {
                 }
             }
 
-            if (ticks >= nextPrint) {
+            if (CONFIG_VIS && ticks >= nextPrint) {
                 print();
                 nextPrint += 200;
             }
@@ -1082,6 +1084,27 @@ class Node {
                 
                 afterBody->op.dataInt = beforeCondition->getLength() - 2;
                 beforeBody->op.dataInt = beforeBody->getLength();
+            } else if (itype == ForRange) {
+                child1->genOps(ptr);
+                ptrAppend(ptr, op(OpType::SET, dataStr));
+                
+                OpNode* beforeCondition = ptr;
+                ptrAppend(ptr, op(OpType::GET, dataStr));
+                child2->genOps(ptr);
+                ptrAppend(ptr, op(OpType::LT));
+                ptrAppend(ptr, op(OpType::JUMP_BY_IF_FALSE));
+                OpNode* beforeBody = ptr;
+                child3->genOps(ptr);
+                ptrAppend(ptr, op(OpType::GET, dataStr));
+                ptrAppend(ptr, op(OpType::PUSH, Value(1)));
+                ptrAppend(ptr, op(OpType::ADD));
+                ptrAppend(ptr, op(OpType::SET, dataStr));
+                ptrAppend(ptr, op(OpType::JUMP_BY_REV));
+                OpNode* afterBody = ptr;
+                
+                afterBody->op.dataInt = beforeCondition->getLength() - 2;
+                beforeBody->op.dataInt = beforeBody->getLength();
+
             }
             if (next != nullptr) {
                 next->genOps(ptr);
@@ -1251,6 +1274,15 @@ Node* while_(Node* condition, Node* body) {
     return node;
 }
 
+Node* for_range(const char* varName, Node* start, Node* end, Node* body) {
+    Node* node = new Node { Instruction, ForRange };
+    node->dataStr = varName;
+    node->child1 = start;
+    node->child2 = end;
+    node->child3 = body; // TODO: more consistent structure
+    return node;
+}
+
 int main() {
     std::ios_base::sync_with_stdio(false);
     std::cin.tie(nullptr);
@@ -1290,19 +1322,21 @@ int main() {
     body->then(stmt(call_internal("move", val(Value(Direction::East)))))
     ;
 
+    Node* funcBody = for_range("i", num(0), get("a"), stmt(call_internal("move", val(Value(Direction::North)))));
+    funcBody->then(while_(lt(call_internal("num_items", val(Value(Items::Hay))), get("b")), body));
+
     const char* argNames[] = { "a", "b" };
 
-    Node* program = def("process", 2, argNames, while_(lt(call_internal("num_items", val(Value(Items::Hay))), get("a")), body));
+    Node* program = def("process", 2, argNames, funcBody);
 
     program
-    ->then(stmt(call_internal("spawn_drone", get("process"), num(10), num(999999))))
-    ->then(stmt(call_internal("move", val(Value(Direction::North)))))
-    ->then(stmt(call_internal("spawn_drone", get("process"), num(20), num(999999))))
-    ->then(stmt(call_internal("move", val(Value(Direction::North)))))
-    ->then(stmt(call_internal("spawn_drone", get("process"), num(30), num(999999))))
-    ->then(stmt(call_internal("move", val(Value(Direction::North)))))
-    ->then(stmt(call_internal("spawn_drone", get("process"), num(40), num(999999))))
-    // ->then(stmt(add(num(123), val(Value(Direction::North)))))
+    ->then(stmt(call_internal("spawn_drone", get("process"), num(1), num(10))))
+    // ->then(stmt(call_internal("move", val(Value(Direction::North)))))
+    ->then(stmt(call_internal("spawn_drone", get("process"), num(2), num(20))))
+    // ->then(stmt(call_internal("move", val(Value(Direction::North)))))
+    ->then(stmt(call_internal("spawn_drone", get("process"), num(3), num(30))))
+    // ->then(stmt(call_internal("move", val(Value(Direction::North)))))
+    ->then(stmt(call_internal("spawn_drone", get("process"), num(4), num(40))))
     ;
 
     // test(cactus)
@@ -1322,6 +1356,8 @@ int main() {
     //     ->then(stmt(call_internal("print", call_internal("num_items", val(Value(Items::Cactus))))))
     // ;
 
+    // Node* program = for_range("i", 2, 5, stmt(call_internal("print", get("i"))));
+
     std::cout << "Calling genOps\n";
     OpNode* ops = new OpNode;
     ops->op = op(OpType::START);
@@ -1338,6 +1374,7 @@ int main() {
     }
 
     CONFIG_VERBOSE = false;
+    // CONFIG_VIS = false;
     std::cout << "\n\nExecution begin\n";
     
     Global* global = new Global(arr);
