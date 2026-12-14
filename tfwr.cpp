@@ -230,6 +230,7 @@ class Runtime {
     void func_move(int dx, int dy);
     bool func_plant(Entities e);
     int func_measure();
+    void func_swap(Direction d);
 
     void enterFrame(unsigned long long stackSize = static_cast<unsigned long long>(-1)) {
         callFrame = callFrame->spawn();
@@ -246,6 +247,7 @@ class Runtime {
     void callInternal(const char* name) {
         if (strcmp(name, "print") == 0) {
             std::cout << "[PRINT] " << stack.pop() << std::endl;
+            stack.push(Value::none());
         }
         else if (strcmp(name, "spawn_drone") == 0) {
             // assume exactly 2 extra args
@@ -255,11 +257,10 @@ class Runtime {
             Value func = stack.pop();
             ExpectArgType("spawn_drone", 1, ValueType::Func, func.type)
             Runtime* newRuntime = spawnRuntime(func.valueFunc);
-            // newRuntime->varAssign("arg1", arg1);
-            // newRuntime->varAssign("arg2", arg2);
             newRuntime->stack.push(arg1);
             newRuntime->stack.push(arg2);
             charge(200);
+            stack.push(Value::none()); // TODO: handle
         }
         else if (strcmp(name, "sleep") == 0) {
             Value dur = stack.pop();
@@ -267,6 +268,7 @@ class Runtime {
             if (dur.valueInt > 0) {
                 ticks += dur.valueInt;
             }
+            stack.push(Value::none());
         }
         else if (strcmp(name, "num_items") == 0) {
             Value v = stack.pop();
@@ -290,6 +292,7 @@ class Runtime {
             if (g == Grounds::Grassland) func_set_ground_type(Grounds::Soil);
             else func_set_ground_type(Grounds::Grassland);
             func_set_entity_type(Entities::Empty);
+            stack.push(Value::none());
         }
         else if (strcmp(name, "move") == 0) {
             Value v = stack.pop();
@@ -300,6 +303,7 @@ class Runtime {
                 (d == Direction::North ? 1 : (d == Direction::South ? -1 : 0))
             );
             charge(200);
+            stack.push(Value::none());
         }
         else if (strcmp(name, "get_pos_x") == 0) {
             stack.push(Value(posX));
@@ -314,6 +318,7 @@ class Runtime {
             ExpectArgType("plant", 1, ValueType::Entities, v.type)
             bool ok = func_plant(v.valueEntities);
             charge(ok ? 200 : 1);
+            stack.push(Value::none());
         }
         else if (strcmp(name, "harvest") == 0) {
             Entities e = func_get_entity_type();
@@ -322,6 +327,7 @@ class Runtime {
                 return;
             }
             func_harvest();
+            stack.push(Value::none());
         }
         else if (strcmp(name, "can_harvest") == 0) {
             charge(1);
@@ -331,6 +337,13 @@ class Runtime {
             charge(1);
             int m = func_measure();
             stack.push(Value(m));
+        }
+        else if (strcmp(name, "swap") == 0) {
+            Value v = stack.pop();
+            ExpectArgType("swap", 1, ValueType::Direction, v.type);
+            charge(200);
+            func_swap(v.valueDirection);
+            stack.push(Value::none());
         }
         else {
             std::cout << "Unknown internal called: " << name << std::endl;
@@ -843,6 +856,35 @@ bool Runtime::func_plant(Entities e) {
     return true;
 }
 
+void Runtime::func_swap(Direction d) {
+    int dx = 0;
+    int dy = 0;
+    switch (d) {
+        case Direction::East: dx = 1; dy = 0; break;
+        case Direction::West: dx = -1; dy = 0; break;
+        case Direction::North: dx = 0; dy = 1; break;
+        case Direction::South: dx = 0; dy = -1; break;
+    }
+    int x = (posX + dx) % global->worldSize;
+    int y = (posY + dy) % global->worldSize;
+
+    Entities t = global->farm[y][x];
+    global->farm[y][x] = global->farm[posY][posX];
+    global->farm[posY][posX] = t;
+
+    int t2 = global->measurement[y][x];
+    global->measurement[y][x] = global->measurement[posY][posX];
+    global->measurement[posY][posX] = t2;
+
+    double t3 = global->baseGrowthDuration[y][x];
+    global->baseGrowthDuration[y][x] = global->baseGrowthDuration[posY][posX];
+    global->baseGrowthDuration[posY][posX] = t3;
+
+    double t4 = global->growth[y][x];
+    global->growth[y][x] = global->growth[posY][posX];
+    global->growth[posY][posX] = t4;
+}
+
 
 struct Op;
 
@@ -1319,10 +1361,12 @@ int main() {
     // ;
 
     Node* body = stmt(call_internal("harvest")); // 200 ticks
-    body->then(stmt(call_internal("move", val(Value(Direction::East)))))
+    body
+    ->then(stmt(call_internal("swap", val(Value(Direction::South)))))
+    ->then(stmt(call_internal("move", val(Value(Direction::East)))))
     ;
 
-    Node* funcBody = for_range("i", num(0), get("a"), stmt(call_internal("move", val(Value(Direction::North)))));
+    Node* funcBody = for_range("i", num(0), sub(mul(num(2), get("a")), num(1)), stmt(call_internal("move", val(Value(Direction::North)))));
     funcBody->then(while_(lt(call_internal("num_items", val(Value(Items::Hay))), get("b")), body));
 
     const char* argNames[] = { "a", "b" };
@@ -1336,7 +1380,7 @@ int main() {
     // ->then(stmt(call_internal("move", val(Value(Direction::North)))))
     ->then(stmt(call_internal("spawn_drone", get("process"), num(3), num(30))))
     // ->then(stmt(call_internal("move", val(Value(Direction::North)))))
-    ->then(stmt(call_internal("spawn_drone", get("process"), num(4), num(40))))
+    // ->then(stmt(call_internal("spawn_drone", get("process"), num(4), num(40))))
     ;
 
     // test(cactus)
