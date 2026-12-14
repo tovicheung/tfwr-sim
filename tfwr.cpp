@@ -3,6 +3,7 @@
 // #include "enums.cpp"
 #include "value.cpp"
 
+#include <iomanip>
 #include <chrono>
 #include <string>
 #include <thread>
@@ -208,7 +209,7 @@ class Runtime {
         callFrame->symbolTable->dump();
     }
     
-    void spawnRuntime(unsigned long long ip);
+    Runtime* spawnRuntime(unsigned long long ip);
 
     double secsToTicks(double secs);
 
@@ -245,10 +246,17 @@ class Runtime {
             std::cout << "[PRINT] " << stack.pop() << std::endl;
         }
         else if (strcmp(name, "spawn_drone") == 0) {
-            // no args for now
+            // assume exactly 2 extra args
+            // [top] arg2, arg1, funcToSpawn
+            Value arg2 = stack.pop();
+            Value arg1 = stack.pop();
             Value func = stack.pop();
-            ExpectArgType("plant", 1, ValueType::Func, func.type)
-            spawnRuntime(func.valueFunc);
+            ExpectArgType("spawn_drone", 1, ValueType::Func, func.type)
+            Runtime* newRuntime = spawnRuntime(func.valueFunc);
+            // newRuntime->varAssign("arg1", arg1);
+            // newRuntime->varAssign("arg2", arg2);
+            newRuntime->stack.push(arg1);
+            newRuntime->stack.push(arg2);
             charge(200);
         }
         else if (strcmp(name, "sleep") == 0) {
@@ -483,7 +491,7 @@ class Global {
     int ticksPerSec = 400; // unit: ticks per simulated seconds
     // scaled up by speed upgrade/sunflower, so that drone actions are faster but crops still have fixed base grow duration
 
-    int visTicksPerSec = 400; // unit ticks per real seconds
+    int visTicksPerSec = 400; // unit ticks per real seconds (purely for visualization here, not related to game)
 
     RuntimeNode* runtimes;
 
@@ -557,6 +565,7 @@ class Global {
         if (hasDrone(x, y)) char1 = '>';
         char char2 = ' ';
         if (growth[y][x] < baseGrowthDuration[y][x]) char2 = '*';
+        else if (farm[y][x] == Entities::Cactus) char2 = '0' + measurement[y][x];
         std::cout << bg << char1 << char2 << "\033[m";
     }
 
@@ -654,7 +663,7 @@ class Global {
         }
     }
 
-    void spawnRuntime(unsigned long long p, int posX, int posY) {
+    Runtime* spawnRuntime(unsigned long long p, int posX, int posY) {
         Runtime* newRuntime = new Runtime;
         newRuntime->global = this;
         newRuntime->ip = p;
@@ -670,12 +679,14 @@ class Global {
 
         if (runtimes == nullptr) {
             runtimes = node;
-            return;
+            return newRuntime;
         }
         
         RuntimeNode* ptr = runtimes;
         while (ptr->next != nullptr) ptr = ptr->next;
         ptr->next = node;
+
+        return newRuntime;
     }
 
     void killRuntime(Runtime* runtime) {
@@ -804,8 +815,8 @@ void Runtime::func_set_ground_type(Grounds g) {
     global->ground[posY][posX] = g;
 }
 
-void Runtime::spawnRuntime(unsigned long long ip) {
-    global->spawnRuntime(ip, posX, posY);
+Runtime* Runtime::spawnRuntime(unsigned long long ip) {
+    return global->spawnRuntime(ip, posX, posY);
 }
 
 void Runtime::func_move(int dx, int dy) {
@@ -1275,39 +1286,41 @@ int main() {
     //     ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
     // ;
 
-    // Node* body = stmt(call_internal("harvest")); // 200 ticks
-    // body->then(stmt(call_internal("move", val(Value(Direction::East)))))
-    // ;
-
-    // Node* program = def("process", 0, {}, while_(lt(call_internal("num_items", val(Value(Items::Hay))), num(20)), body));
-
-    // program
-    // ->then(stmt(call_internal("spawn_drone", get("process"))))
-    // ->then(stmt(call_internal("move", val(Value(Direction::North)))))
-    // ->then(stmt(call_internal("spawn_drone", get("process"))))
-    // ->then(stmt(call_internal("move", val(Value(Direction::North)))))
-    // ->then(stmt(call_internal("spawn_drone", get("process"))))
-    // ->then(stmt(call_internal("move", val(Value(Direction::North)))))
-    // ->then(stmt(call_internal("spawn_drone", get("process"))))
-    // // ->then(stmt(add(num(123), val(Value(Direction::North)))))
-    // ;
-
-    Node* program = stmt(call_internal("print", num(123)));
-    program
-        ->then(stmt(call_internal("till")))
-        ->then(stmt(call_internal("plant", val(Value(Entities::Cactus)))))
-        ->then(stmt(call_internal("move", val(Value(Direction::East)))))
-        ->then(stmt(call_internal("till")))
-        ->then(stmt(call_internal("plant", val(Value(Entities::Cactus)))))
-        ->then(stmt(call_internal("move", val(Value(Direction::East)))))
-        ->then(stmt(call_internal("till")))
-        ->then(stmt(call_internal("plant", val(Value(Entities::Cactus)))))
-        ->then(stmt(call_internal("print", call_internal("measure"))))
-        ->then(stmt(call_internal("move", val(Value(Direction::West)))))
-        // ->then(stmt(call_internal("sleep", num(999999))))
-        ->then(stmt(call_internal("harvest")))
-        ->then(stmt(call_internal("print", call_internal("num_items", val(Value(Items::Cactus))))))
+    Node* body = stmt(call_internal("harvest")); // 200 ticks
+    body->then(stmt(call_internal("move", val(Value(Direction::East)))))
     ;
+
+    const char* argNames[] = { "a", "b" };
+
+    Node* program = def("process", 2, argNames, while_(lt(call_internal("num_items", val(Value(Items::Hay))), get("a")), body));
+
+    program
+    ->then(stmt(call_internal("spawn_drone", get("process"), num(10), num(999999))))
+    ->then(stmt(call_internal("move", val(Value(Direction::North)))))
+    ->then(stmt(call_internal("spawn_drone", get("process"), num(20), num(999999))))
+    ->then(stmt(call_internal("move", val(Value(Direction::North)))))
+    ->then(stmt(call_internal("spawn_drone", get("process"), num(30), num(999999))))
+    ->then(stmt(call_internal("move", val(Value(Direction::North)))))
+    ->then(stmt(call_internal("spawn_drone", get("process"), num(40), num(999999))))
+    // ->then(stmt(add(num(123), val(Value(Direction::North)))))
+    ;
+
+    // test(cactus)
+    // Node* program = stmt(call_internal("print", num(123)));
+    // program
+    //     ->then(stmt(call_internal("till")))
+    //     ->then(stmt(call_internal("plant", val(Value(Entities::Cactus)))))
+    //     ->then(stmt(call_internal("move", val(Value(Direction::East)))))
+    //     ->then(stmt(call_internal("till")))
+    //     ->then(stmt(call_internal("plant", val(Value(Entities::Cactus)))))
+    //     ->then(stmt(call_internal("move", val(Value(Direction::East)))))
+    //     ->then(stmt(call_internal("till")))
+    //     ->then(stmt(call_internal("plant", val(Value(Entities::Cactus)))))
+    //     ->then(stmt(call_internal("print", call_internal("measure"))))
+    //     ->then(stmt(call_internal("move", val(Value(Direction::West)))))
+    //     ->then(stmt(call_internal("harvest")))
+    //     ->then(stmt(call_internal("print", call_internal("num_items", val(Value(Items::Cactus))))))
+    // ;
 
     std::cout << "Calling genOps\n";
     OpNode* ops = new OpNode;
@@ -1332,7 +1345,7 @@ int main() {
     global->run();
     // std::cout << "\x1b[?1049l";
 
-    std::cout << "Execution ended, ticks = " << global->ticks << std::endl;
+    std::cout << "Execution ended, ticks = " << global->ticks << "; secs = " << std::fixed << std::setprecision(2) << (((double)global->ticks) / global->ticksPerSec) << std::endl;
     
     // std::cout << std::endl;
     // std::cout << "Construction:\n";
