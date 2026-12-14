@@ -220,11 +220,13 @@ class Runtime {
     Entities func_get_entity_type();
     double func_get_growth_percent();
     bool func_can_harvest();
+    void func_harvest();
     Grounds func_get_ground_type();
     void func_set_entity_type(Entities);
     void func_set_ground_type(Grounds);
     void func_move(int dx, int dy);
     bool func_plant(Entities e);
+    int func_measure();
 
     void enterFrame(unsigned long long stackSize = static_cast<unsigned long long>(-1)) {
         callFrame = callFrame->spawn();
@@ -309,18 +311,16 @@ class Runtime {
                 charge(1);
                 return;
             }
-            bool ok = func_can_harvest();
-            func_set_entity_type(Entities::Empty); // immature crops are destroyed without yield
-            if (ok) {
-                if (e == Entities::Grass) {
-                    func_change_item(Items::Hay, 1);
-                }
-            }
-            charge(200);
+            func_harvest();
         }
         else if (strcmp(name, "can_harvest") == 0) {
             charge(1);
             stack.push(Value(func_can_harvest()));
+        }
+        else if (strcmp(name, "measure") == 0) {
+            charge(1);
+            int m = func_measure();
+            stack.push(Value(m));
         }
         else {
             std::cout << "Unknown internal called: " << name << std::endl;
@@ -551,11 +551,12 @@ class Global {
         const char* bg = "";
         switch (farm[y][x]) {
             case Entities::Grass: bg = "\033[42m"; break;
+            case Entities::Cactus: bg = "\033[43m"; break;
         }
         char char1 = ' ';
         if (hasDrone(x, y)) char1 = '>';
         char char2 = ' ';
-        if (growth[x][y] < baseGrowthDuration[x][y]) char2 = '@';
+        if (growth[y][x] < baseGrowthDuration[y][x]) char2 = '*';
         std::cout << bg << char1 << char2 << "\033[m";
     }
 
@@ -738,6 +739,53 @@ bool Runtime::func_can_harvest() {
     return abs(growthPercent - 1) < 1e-6;
 }
 
+bool cactus_is_sorted(Global* global, int x, int y) {
+    int m = global->measurement[y][x];
+    if (x > 0 && global->farm[y][x-1] == Entities::Cactus && global->measurement[y][x-1] > m) return false;
+    if (y > 0 && global->farm[y-1][x] == Entities::Cactus && global->measurement[y-1][x] > m) return false;
+    if (x < global->worldSize - 1 && global->farm[y][x+1] == Entities::Cactus && global->measurement[y][x+1] < m) return false;
+    if (y < global->worldSize - 1 && global->farm[y+1][x] == Entities::Cactus && global->measurement[y+1][x] < m) return false;
+    return true;
+}
+
+int cactus_harvest_num(Global* global, int x, int y) {
+    if (x < 0 || y < 0 || x >= global->worldSize || y >= global->worldSize) return 0;
+    if (global->farm[y][x] != Entities::Cactus) return 0;
+    if (!cactus_is_sorted(global, x, y)) {
+        global->measurement[y][x] = 0;
+        global->farm[y][x] = Entities::Empty;
+        return 1;
+    }
+    global->measurement[y][x] = 0;
+    global->farm[y][x] = Entities::Empty;
+    int num = 1;
+    num += cactus_harvest_num(global, x-1, y);
+    num += cactus_harvest_num(global, x, y-1);
+    num += cactus_harvest_num(global, x+1, y);
+    num += cactus_harvest_num(global, x, y+1);
+    return num;
+}
+
+void Runtime::func_harvest() {
+    Entities e = func_get_entity_type(); // not empty
+    bool ok = func_can_harvest();
+    if (ok) {
+        if (e == Entities::Grass) {
+            func_set_entity_type(Entities::Empty);
+            func_change_item(Items::Hay, 1);
+        }
+        if (e == Entities::Cactus) {
+            int num = cactus_harvest_num(global, posX, posY);
+            func_change_item(Items::Cactus, num * num);
+        }
+    }
+    charge(200);
+}
+
+int Runtime::func_measure() {
+    return global->measurement[posY][posX];
+}
+
 Grounds Runtime::func_get_ground_type() {
     return global->ground[posY][posX];
 }
@@ -774,6 +822,9 @@ bool Runtime::func_plant(Entities e) {
     }
     // TODO: planting cost
     func_set_entity_type(e);
+    if (e == Entities::Cactus) {
+        global->measurement[posY][posX] = posX + posY;
+    }
     global->baseGrowthDuration[posY][posX] = genEntityGrowthDuration(e);
     global->growth[posY][posX] = 0;
     return true;
@@ -1224,22 +1275,38 @@ int main() {
     //     ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
     // ;
 
-    Node* body = stmt(call_internal("harvest")); // 200 ticks
-    // ->then(stmt(call_internal("plant", val(Value(Entities::Grass))))) // 200 ticks
-    body->then(stmt(call_internal("move", val(Value(Direction::East)))))
-    ;
+    // Node* body = stmt(call_internal("harvest")); // 200 ticks
+    // body->then(stmt(call_internal("move", val(Value(Direction::East)))))
+    // ;
 
-    Node* program = def("process", 0, {}, while_(lt(call_internal("num_items", val(Value(Items::Hay))), num(20)), body));
+    // Node* program = def("process", 0, {}, while_(lt(call_internal("num_items", val(Value(Items::Hay))), num(20)), body));
 
+    // program
+    // ->then(stmt(call_internal("spawn_drone", get("process"))))
+    // ->then(stmt(call_internal("move", val(Value(Direction::North)))))
+    // ->then(stmt(call_internal("spawn_drone", get("process"))))
+    // ->then(stmt(call_internal("move", val(Value(Direction::North)))))
+    // ->then(stmt(call_internal("spawn_drone", get("process"))))
+    // ->then(stmt(call_internal("move", val(Value(Direction::North)))))
+    // ->then(stmt(call_internal("spawn_drone", get("process"))))
+    // // ->then(stmt(add(num(123), val(Value(Direction::North)))))
+    // ;
+
+    Node* program = stmt(call_internal("print", num(123)));
     program
-    ->then(stmt(call_internal("spawn_drone", get("process"))))
-    ->then(stmt(call_internal("move", val(Value(Direction::North)))))
-    ->then(stmt(call_internal("spawn_drone", get("process"))))
-    ->then(stmt(call_internal("move", val(Value(Direction::North)))))
-    ->then(stmt(call_internal("spawn_drone", get("process"))))
-    ->then(stmt(call_internal("move", val(Value(Direction::North)))))
-    ->then(stmt(call_internal("spawn_drone", get("process"))))
-    ->then(stmt(add(num(123), val(Value(Direction::North)))))
+        ->then(stmt(call_internal("till")))
+        ->then(stmt(call_internal("plant", val(Value(Entities::Cactus)))))
+        ->then(stmt(call_internal("move", val(Value(Direction::East)))))
+        ->then(stmt(call_internal("till")))
+        ->then(stmt(call_internal("plant", val(Value(Entities::Cactus)))))
+        ->then(stmt(call_internal("move", val(Value(Direction::East)))))
+        ->then(stmt(call_internal("till")))
+        ->then(stmt(call_internal("plant", val(Value(Entities::Cactus)))))
+        ->then(stmt(call_internal("print", call_internal("measure"))))
+        ->then(stmt(call_internal("move", val(Value(Direction::West)))))
+        // ->then(stmt(call_internal("sleep", num(999999))))
+        ->then(stmt(call_internal("harvest")))
+        ->then(stmt(call_internal("print", call_internal("num_items", val(Value(Items::Cactus))))))
     ;
 
     std::cout << "Calling genOps\n";
