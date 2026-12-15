@@ -81,6 +81,12 @@ class Value {
         if (op == OpType::NE) {
             return Value(!binaryOp(OpType::EQ, other).truth());
         }
+        if (op == OpType::LAND) {
+            return Value(truth() && other.truth());
+        }
+        if (op == OpType::LOR) {
+            return Value(truth() || other.truth());
+        }
         // promote bool to int (Python: bool is subclass of int)
         if (type == ValueType::Bool) {
             Value conv = { static_cast<int>(valueBool) };
@@ -96,6 +102,7 @@ class Value {
         _binaryBinary(OpType::EQ, ==, Int, Double)
         _binaryBinary(OpType::LT, <, Int, Double)
         _binaryBinary(OpType::LE, <=, Int, Double)
+        _binaryBinary(OpType::GT, >, Int, Double)
         _binaryBinary(OpType::GE, >=, Int, Double)
         _binaryNatural(OpType::EQ, ==, Entities, Entities)
         _binaryNatural(OpType::EQ, ==, Grounds, Grounds)

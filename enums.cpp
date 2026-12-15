@@ -6,6 +6,11 @@
 std::random_device rd;
 std::mt19937 gen(rd());
 
+int randint(int a, int b) {
+    std::uniform_int_distribution<int> dist(a, b);
+    return dist(gen);
+}
+
 double rand(double a, double b) {
     std::uniform_real_distribution<double> dist(a, b);
     return dist(gen);
@@ -93,6 +98,10 @@ double genEntityGrowthDuration(Entities e) {
         case Entities::Dinosaur: return rand(0.18, 0.22);
     }
     return 0;
+}
+
+int genCactusMeasurement() {
+    return randint(0, 9);
 }
 
 const char* reprEntities(Entities e) {

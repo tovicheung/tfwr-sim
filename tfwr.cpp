@@ -231,6 +231,7 @@ class Runtime {
     bool func_plant(Entities e);
     int func_measure();
     void func_swap(Direction d);
+    int func_num_drones();
 
     void enterFrame(unsigned long long stackSize = static_cast<unsigned long long>(-1)) {
         callFrame = callFrame->spawn();
@@ -344,6 +345,11 @@ class Runtime {
             charge(200);
             func_swap(v.valueDirection);
             stack.push(Value::none());
+        }
+        else if (strcmp(name, "num_drones") == 0) {
+            charge(1);
+            int num = func_num_drones();
+            stack.push(Value(num));
         }
         else {
             std::cout << "Unknown internal called: " << name << std::endl;
@@ -506,7 +512,7 @@ class Global {
     int ticksPerSec = 400; // unit: ticks per simulated seconds
     // scaled up by speed upgrade/sunflower, so that drone actions are faster but crops still have fixed base grow duration
 
-    int visTicksPerSec = 400; // unit ticks per real seconds (purely for visualization here, not related to game)
+    int visTicksPerSec = 1200; // unit: ticks per real seconds (purely for visualization here, not related to game)
 
     RuntimeNode* runtimes;
 
@@ -777,13 +783,18 @@ bool cactus_is_sorted(Global* global, int x, int y) {
 int cactus_harvest_num(Global* global, int x, int y) {
     if (x < 0 || y < 0 || x >= global->worldSize || y >= global->worldSize) return 0;
     if (global->farm[y][x] != Entities::Cactus) return 0;
+    if (global->growth[y][x] < global->baseGrowthDuration[y][x]) return 0;
     if (!cactus_is_sorted(global, x, y)) {
         global->measurement[y][x] = 0;
         global->farm[y][x] = Entities::Empty;
+        global->growth[y][x] = 0;
+        global->baseGrowthDuration[y][x] = 0;
         return 1;
     }
     global->measurement[y][x] = 0;
     global->farm[y][x] = Entities::Empty;
+    global->growth[y][x] = 0;
+    global->baseGrowthDuration[y][x] = 0;
     int num = 1;
     num += cactus_harvest_num(global, x-1, y);
     num += cactus_harvest_num(global, x, y-1);
@@ -797,7 +808,9 @@ void Runtime::func_harvest() {
     bool ok = func_can_harvest();
     if (ok) {
         if (e == Entities::Grass) {
-            func_set_entity_type(Entities::Empty);
+            global->farm[posY][posX] = Entities::Empty;
+            global->growth[posY][posX] = 0;
+            global->baseGrowthDuration[posY][posX] = 0;
             func_change_item(Items::Hay, 1);
         }
         if (e == Entities::Cactus) {
@@ -849,7 +862,8 @@ bool Runtime::func_plant(Entities e) {
     // TODO: planting cost
     func_set_entity_type(e);
     if (e == Entities::Cactus) {
-        global->measurement[posY][posX] = posX + posY;
+        // global->measurement[posY][posX] = (posX + posY) % 10;
+        global->measurement[posY][posX] = genCactusMeasurement();
     }
     global->baseGrowthDuration[posY][posX] = genEntityGrowthDuration(e);
     global->growth[posY][posX] = 0;
@@ -865,8 +879,8 @@ void Runtime::func_swap(Direction d) {
         case Direction::North: dx = 0; dy = 1; break;
         case Direction::South: dx = 0; dy = -1; break;
     }
-    int x = (posX + dx) % global->worldSize;
-    int y = (posY + dy) % global->worldSize;
+    int x = (posX + dx + global->worldSize) % global->worldSize;
+    int y = (posY + dy + global->worldSize) % global->worldSize;
 
     Entities t = global->farm[y][x];
     global->farm[y][x] = global->farm[posY][posX];
@@ -883,6 +897,13 @@ void Runtime::func_swap(Direction d) {
     double t4 = global->growth[y][x];
     global->growth[y][x] = global->growth[posY][posX];
     global->growth[posY][posX] = t4;
+}
+
+int Runtime::func_num_drones() {
+    int num = 1;
+    RuntimeNode* ptr = global->runtimes;
+    for (; ptr->next != nullptr; ptr = ptr->next, num++);
+    return num;
 }
 
 
@@ -1346,6 +1367,7 @@ int main() {
     // ->then(stmt(call_internal("print", call_internal("get_ground_type"))))
     // ;
 
+
     // test(growth)
     // Node* program = stmt(call_internal("print", eq(val(Entities::Apple), val(Entities::Apple))));
     // program
@@ -1360,47 +1382,190 @@ int main() {
     //     ->then(stmt(call_internal("print", call_internal("get_entity_type"))))
     // ;
 
-    Node* body = stmt(call_internal("harvest")); // 200 ticks
-    body
-    ->then(stmt(call_internal("swap", val(Value(Direction::South)))))
-    ->then(stmt(call_internal("move", val(Value(Direction::East)))))
-    ;
 
-    Node* funcBody = for_range("i", num(0), sub(mul(num(2), get("a")), num(1)), stmt(call_internal("move", val(Value(Direction::North)))));
-    funcBody->then(while_(lt(call_internal("num_items", val(Value(Items::Hay))), get("b")), body));
-
-    const char* argNames[] = { "a", "b" };
-
-    Node* program = def("process", 2, argNames, funcBody);
-
-    program
-    ->then(stmt(call_internal("spawn_drone", get("process"), num(1), num(10))))
-    // ->then(stmt(call_internal("move", val(Value(Direction::North)))))
-    ->then(stmt(call_internal("spawn_drone", get("process"), num(2), num(20))))
-    // ->then(stmt(call_internal("move", val(Value(Direction::North)))))
-    ->then(stmt(call_internal("spawn_drone", get("process"), num(3), num(30))))
-    // ->then(stmt(call_internal("move", val(Value(Direction::North)))))
-    // ->then(stmt(call_internal("spawn_drone", get("process"), num(4), num(40))))
-    ;
-
-    // test(cactus)
-    // Node* program = stmt(call_internal("print", num(123)));
-    // program
-    //     ->then(stmt(call_internal("till")))
-    //     ->then(stmt(call_internal("plant", val(Value(Entities::Cactus)))))
-    //     ->then(stmt(call_internal("move", val(Value(Direction::East)))))
-    //     ->then(stmt(call_internal("till")))
-    //     ->then(stmt(call_internal("plant", val(Value(Entities::Cactus)))))
-    //     ->then(stmt(call_internal("move", val(Value(Direction::East)))))
-    //     ->then(stmt(call_internal("till")))
-    //     ->then(stmt(call_internal("plant", val(Value(Entities::Cactus)))))
-    //     ->then(stmt(call_internal("print", call_internal("measure"))))
-    //     ->then(stmt(call_internal("move", val(Value(Direction::West)))))
-    //     ->then(stmt(call_internal("harvest")))
-    //     ->then(stmt(call_internal("print", call_internal("num_items", val(Value(Items::Cactus))))))
+    // Node* body = stmt(call_internal("harvest")); // 200 ticks
+    // body
+    // ->then(stmt(call_internal("swap", val(Value(Direction::South)))))
+    // ->then(stmt(call_internal("move", val(Value(Direction::East)))))
     // ;
 
-    // Node* program = for_range("i", 2, 5, stmt(call_internal("print", get("i"))));
+    // Node* funcBody = for_range("i", num(0), sub(mul(num(2), get("a")), num(1)), stmt(call_internal("move", val(Value(Direction::North)))));
+    // funcBody->then(while_(lt(call_internal("num_items", val(Value(Items::Hay))), get("b")), body));
+
+    // const char* argNames[] = { "a", "b" };
+
+    // Node* program = def("process", 2, argNames, funcBody);
+
+    // program
+    // ->then(stmt(call_internal("spawn_drone", get("process"), num(1), num(10))))
+    // ->then(stmt(call_internal("spawn_drone", get("process"), num(2), num(20))))
+    // ->then(stmt(call_internal("spawn_drone", get("process"), num(3), num(30))))
+    // ;
+
+
+    // test(cactus)
+    const char* rowArgNames[] = { "a", "b" };
+
+    Node* rowFuncForLoop1 = stmt(call_internal("move", val(Value(Direction::East))));
+    rowFuncForLoop1
+    ->then(stmt(call_internal("till")))
+    ->then(stmt(call_internal("plant", val(Value(Entities::Cactus)))))
+    ;
+
+    Node* rowFuncIfTrue = stmt(call_internal("swap", get("opp")));
+    rowFuncIfTrue
+    ->then(set("ok", num(0)))
+    ;
+
+    Node* rowFuncForLoop3 = stmt(call_internal("move", get("dir")));
+    rowFuncForLoop3
+    ->then(set("m", call_internal("measure")))
+    ->then(if_(
+        lor(land(eq(get("dir"), val(Value(Direction::East))), gt(get("last"), get("m"))), land(eq(get("dir"), val(Value(Direction::West))), lt(get("last"), get("m")))),
+        rowFuncIfTrue,
+        set("last", get("m"))
+    ))
+    ;
+
+    Node* rowFuncTailTrue = stmt(set("dir", val(Value(Direction::West))));
+    rowFuncTailTrue
+    ->then(set("opp", val(Value(Direction::East))))
+    ->then(set("r", sub(get("r"), num(1))))
+    ->then(stmt(call_internal("move", get("dir"))))
+    ;
+
+    Node* rowFuncTailFalse = stmt(set("dir", val(Value(Direction::East))));
+    rowFuncTailFalse
+    ->then(set("opp", val(Value(Direction::West))))
+    ->then(set("l", add(get("l"), num(1))))
+    ->then(stmt(call_internal("move", get("dir"))))
+    ;
+
+    Node* rowFuncWhileLoop2 = set("last", call_internal("measure"));
+    rowFuncWhileLoop2
+    ->then(set("ok", num(1)))
+    ->then(for_range("_", num(0), sub(get("r"), get("l")), rowFuncForLoop3))
+    ->then(if_(
+        eq(get("ok"), num(0)),
+        if_(
+            eq(get("dir"), val(Value(Direction::East))),
+            rowFuncTailTrue,
+            rowFuncTailFalse
+        )
+    ))
+    ;
+
+    Node* rowFuncBody = set("l", num(0));
+    rowFuncBody
+    ->then(set("r", num(7)))
+    ->then(set("dir", val(Value(Direction::West))))
+    ->then(set("opp", val(Value(Direction::East))))
+    ->then(for_range("i", num(0), get("a"), stmt(call_internal("move", val(Value(Direction::North))))))
+    ->then(stmt(call_internal("till")))
+    ->then(stmt(call_internal("plant", val(Value(Entities::Cactus)))))
+    ->then(for_range("i", num(0), num(7), rowFuncForLoop1))
+    ->then(set("ok", num(0)))
+    ->then(while_(
+        land(eq(get("ok"), num(0)), lt(get("l"), get("r"))),
+        rowFuncWhileLoop2
+    ))
+    
+    ;
+
+
+
+    
+    Node* colFuncIfTrue = stmt(call_internal("swap", get("opp")));
+    colFuncIfTrue
+    ->then(set("ok", num(0)))
+    ;
+
+    Node* colFuncForLoop3 = stmt(call_internal("move", get("dir")));
+    colFuncForLoop3
+    ->then(set("m", call_internal("measure")))
+    ->then(if_(
+        lor(land(eq(get("dir"), val(Value(Direction::North))), gt(get("last"), get("m"))), land(eq(get("dir"), val(Value(Direction::South))), lt(get("last"), get("m")))),
+        colFuncIfTrue,
+        set("last", get("m"))
+    ))
+    ;
+
+    Node* colFuncTailTrue = stmt(set("dir", val(Value(Direction::South))));
+    colFuncTailTrue
+    ->then(set("opp", val(Value(Direction::North))))
+    ->then(set("r", sub(get("r"), num(1))))
+    ->then(stmt(call_internal("move", get("dir"))))
+    ;
+
+    Node* colFuncTailFalse = stmt(set("dir", val(Value(Direction::North))));
+    colFuncTailFalse
+    ->then(set("opp", val(Value(Direction::South))))
+    ->then(set("l", add(get("l"), num(1))))
+    ->then(stmt(call_internal("move", get("dir"))))
+    ;
+
+    Node* colFuncWhileLoop2 = set("last", call_internal("measure"));
+    colFuncWhileLoop2
+    ->then(set("ok", num(1)))
+    ->then(for_range("_", num(0), sub(get("r"), get("l")), colFuncForLoop3))
+    ->then(if_(
+        eq(get("ok"), num(0)),
+        if_(
+            eq(get("dir"), val(Value(Direction::North))),
+            colFuncTailTrue,
+            colFuncTailFalse
+        )
+    ))
+    ;
+
+    Node* colFuncBody = set("l", num(0));
+    colFuncBody
+    ->then(set("r", num(7)))
+    ->then(set("dir", val(Value(Direction::North))))
+    ->then(set("opp", val(Value(Direction::South))))
+    ->then(for_range("i", num(0), get("a"), stmt(call_internal("move", val(Value(Direction::East))))))
+    ->then(set("ok", num(0)))
+    ->then(while_(
+        land(eq(get("ok"), num(0)), lt(get("l"), get("r"))),
+        colFuncWhileLoop2
+    ))
+    
+    ;
+
+
+
+
+
+
+
+    Node* program = def("row", 2, rowArgNames, rowFuncBody);
+    program
+    ->then(def("col", 2, rowArgNames, colFuncBody))
+    ->then(for_range(
+        "a",
+        num(0),
+        num(8),
+        stmt(call_internal("spawn_drone", get("row"), get("a"), num(99999)))
+    ))
+    ->then(
+        while_(
+            gt(call_internal("num_drones"), num(1)),
+            set("_wait", num(9))
+        )
+    )
+    ->then(for_range(
+        "a",
+        num(0),
+        num(8),
+        stmt(call_internal("spawn_drone", get("col"), get("a"), num(99999)))
+    ))
+    ->then(
+        while_(
+            gt(call_internal("num_drones"), num(1)),
+            set("_wait", num(9))
+        )
+    )
+    ;
 
     std::cout << "Calling genOps\n";
     OpNode* ops = new OpNode;
